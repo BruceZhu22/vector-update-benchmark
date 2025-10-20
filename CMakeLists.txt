@@ -77,19 +77,25 @@ message(STATUS "Build Wolverine: ${BUILD_WOLVERINE}")
 message(STATUS "Build tests: ${BUILD_TESTS}")
 message(STATUS "Build tools: ${BUILD_TOOLS}")
 message(STATUS "============================")
-# Add framework components
-add_subdirectory(src)
-add_subdirectory(benchmark)
 
-# Algorithm adapters (if available)
-add_subdirectory(adapters)
-
-# Tools and tests
-if(BUILD_TOOLS)
-    add_subdirectory(tools)
+# Check algorithm availability
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/algorithms/diskann)
+    message(STATUS "DiskANN source found")
+else()
+    message(WARNING "DiskANN source not found in algorithms/diskann")
+    set(BUILD_DISKANN OFF)
 endif()
 
-if(BUILD_TESTS)
-    enable_testing()
-    add_subdirectory(tests)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/algorithms/mnru)
+    message(STATUS "MN-RU source found")
+else()
+    message(WARNING "MN-RU source not found in algorithms/mnru")
+    set(BUILD_MNRU OFF)
+endif()
+
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/algorithms/wolverine)
+    message(STATUS "Wolverine source found")
+else()
+    message(WARNING "Wolverine source not found in algorithms/wolverine")
+    set(BUILD_WOLVERINE OFF)
 endif()

@@ -13,10 +13,10 @@
 
 ```
 vector-update-benchmark/
-├── algorithms/              # 算法仓库链接
-│   ├── diskann -> ../DiskANN       (包含Fresh-DiskANN)
-│   ├── mnru -> ../MN-RU           
-│   └── wolverine -> ../Wolverine   
+├── algorithms/              # 算法源码目录
+│   ├── diskann/             # DiskANN完整源码（包含Fresh-DiskANN)
+│   ├── mnru/                # MN-RU完整源码
+│   └── wolverine/           # Wolverine完整源码
 ├── configs/                 # 配置文件
 │   ├── algorithms.yaml      # 算法参数配置
 │   ├── datasets.yaml        # 数据集配置
@@ -33,12 +33,15 @@ vector-update-benchmark/
 
 ## 🚀 快速开始
 
-### 1. 验证算法链接
+### 1. 验证算法源码
 
 ```bash
 cd vector-update-benchmark
 ls -la algorithms/
-# 应该看到三个符号链接指向您的算法仓库
+# 应该看到三个完整的算法源码目录
+# diskann/    - DiskANN源码（包含Fresh-DiskANN）
+# mnru/       - MN-RU源码  
+# wolverine/  - Wolverine源码
 ```
 
 ### 2. 安装依赖

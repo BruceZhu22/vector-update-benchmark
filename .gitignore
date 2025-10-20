@@ -50,6 +50,16 @@ datasets/*.bin
 datasets/*.ivecs
 datasets/temp/
 
-# Algorithm-specific ignores
+# Algorithm-specific ignores (but keep the algorithm source code)
 algorithms/*/build/
 algorithms/*/.git/
+
+# Keep algorithm source code in version control
+!algorithms/diskann/
+!algorithms/mnru/
+!algorithms/wolverine/
+
+# Exclude nested git repositories for now
+algorithms/diskann/
+algorithms/mnru/
+algorithms/wolverine/

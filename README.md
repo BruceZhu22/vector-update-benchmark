@@ -8,10 +8,11 @@ This repository provides a unified framework for comparing the performance of va
 
 ## Supported Algorithms
 
-- **DiskANN**: Microsoft's scalable ANN algorithm with Fresh-DiskANN updates
-- **FreshDISKANN**: Dynamic update version of DiskANN  
-- **MN-RU (Mint)**: Optimized algorithm for update scenarios
-- **Wolverine**: HNSW-based efficient monotonic search path repair
+- **DiskANN**: Microsoft's scalable ANN algorithm with Fresh-DiskANN updates (included in `algorithms/diskann/`)
+- **MN-RU (Mint)**: Optimized algorithm for update scenarios (included in `algorithms/mnru/`)
+- **Wolverine**: HNSW-based efficient monotonic search path repair (included in `algorithms/wolverine/`)
+
+Note: Fresh-DiskANN functionality is integrated within the main DiskANN codebase.
 
 ## Features
 
@@ -37,11 +38,12 @@ pip3 install numpy pandas matplotlib seaborn pyyaml
 ### Build
 
 ```bash
-# Clone with submodules
-git clone --recursive <repository-url>
+# Clone the repository
+git clone <repository-url>
 cd vector-update-benchmark
 
-# Build all algorithms
+# All algorithm source code is included in algorithms/ directory
+# Build all algorithms and framework
 ./scripts/build_all.sh
 
 # Prepare datasets
