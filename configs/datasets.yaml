@@ -1,0 +1,79 @@
+# Dataset Configuration for Vector Update Benchmark
+
+datasets:
+  - name: "sift1m"
+    path: "../datasets/sift/sift_base.fvecs"
+    format: "fvecs"
+    size: 1000000
+    dimension: 128
+    ground_truth_path: "../datasets/sift/sift_groundtruth.ivecs"
+    query_path: "../datasets/sift/sift_query.fvecs"
+    description: "SIFT 1M dataset - 128D SIFT descriptors"
+    
+  - name: "sift10m"
+    path: "../datasets/sift/bigann_base.bvecs"  
+    format: "bvecs"
+    size: 10000000
+    dimension: 128
+    ground_truth_path: "../datasets/sift/bigann_groundtruth.ivecs"
+    query_path: "../datasets/sift/bigann_query.bvecs"
+    description: "SIFT 10M dataset - 128D SIFT descriptors"
+    
+  - name: "gist1m"
+    path: "../datasets/gist/gist_base.fvecs"
+    format: "fvecs" 
+    size: 1000000
+    dimension: 960
+    ground_truth_path: "../datasets/gist/gist_groundtruth.ivecs"
+    query_path: "../datasets/gist/gist_query.fvecs"
+    description: "GIST 1M dataset - 960D GIST descriptors"
+    
+  - name: "random_100k_128d"
+    path: "../datasets/synthetic/random_100k_128d.bin"
+    format: "bin"
+    size: 100000
+    dimension: 128
+    generate_synthetic: true
+    distribution: "gaussian"
+    description: "Synthetic random 128D vectors (100K)"
+    
+  - name: "random_1m_64d"
+    path: "../datasets/synthetic/random_1m_64d.bin"
+    format: "bin"
+    size: 1000000 
+    dimension: 64
+    generate_synthetic: true
+    distribution: "gaussian"
+    description: "Synthetic random 64D vectors (1M)"
+
+# Configuration for synthetic dataset generation
+synthetic_generation:
+  gaussian:
+    mean: 0.0
+    std_dev: 1.0
+    
+  uniform:
+    min_val: -1.0
+    max_val: 1.0
+    
+  clustered:
+    num_clusters: 100
+    cluster_std: 0.1
+    
+# Download URLs for public datasets
+dataset_urls:
+  sift1m: "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz"
+  sift10m: "ftp://ftp.irisa.fr/local/texmex/corpus/bigann.tar.gz" 
+  gist1m: "ftp://ftp.irisa.fr/local/texmex/corpus/gist.tar.gz"
+
+# Dataset preprocessing options
+preprocessing:
+  normalize_vectors: false
+  center_data: false
+  pca_dimensions: 0  # 0 means no PCA
+  
+# Quality assessment
+quality_metrics:
+  intrinsic_dimensionality: true
+  clustering_coefficient: true
+  distance_distribution: true

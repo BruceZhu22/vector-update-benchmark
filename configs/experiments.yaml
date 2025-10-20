@@ -1,0 +1,173 @@
+# Experiment Configuration for Vector Update Benchmark
+
+experiments:
+  - name: "basic_update_performance"
+    description: "Basic comparison of update performance across algorithms"
+    algorithms: ["diskann", "fresh_diskann", "mnru", "wolverine"]
+    datasets: ["sift1m", "random_100k_128d"]
+    output_dir: "results/basic_update"
+    num_runs: 3
+    measure_recall: true
+    
+    workloads:
+      - name: "small_batch_mixed"
+        num_updates: 1000
+        num_queries: 1000  
+        batch_size: 1
+        insert_ratio: 0.3
+        update_ratio: 0.4
+        delete_ratio: 0.3
+        k: 10
+        interleave_search: true
+        search_ratio: 0.1
+        
+      - name: "medium_batch_update_heavy"
+        num_updates: 5000
+        num_queries: 2000
+        batch_size: 10
+        insert_ratio: 0.2
+        update_ratio: 0.6  
+        delete_ratio: 0.2
+        k: 10
+        interleave_search: true
+        search_ratio: 0.2
+
+  - name: "scalability_test"
+    description: "Test scalability with different dataset sizes"
+    algorithms: ["fresh_diskann", "mnru", "wolverine"]
+    datasets: ["random_100k_128d", "sift1m", "random_1m_64d"]
+    output_dir: "results/scalability"
+    num_runs: 3
+    measure_recall: true
+    
+    workloads:
+      - name: "fixed_workload"
+        num_updates: 10000
+        num_queries: 5000
+        batch_size: 1
+        insert_ratio: 0.33
+        update_ratio: 0.34
+        delete_ratio: 0.33
+        k: 10
+        interleave_search: true
+        search_ratio: 0.15
+
+  - name: "batch_size_analysis"
+    description: "Analyze performance vs batch size"
+    algorithms: ["fresh_diskann", "mnru"]
+    datasets: ["sift1m"]
+    output_dir: "results/batch_analysis"
+    num_runs: 5
+    measure_recall: true
+    
+    workloads:
+      - name: "batch_1"
+        batch_size: 1
+        num_updates: 5000
+        insert_ratio: 0.5
+        update_ratio: 0.5
+        delete_ratio: 0.0
+        
+      - name: "batch_10"  
+        batch_size: 10
+        num_updates: 5000
+        insert_ratio: 0.5
+        update_ratio: 0.5
+        delete_ratio: 0.0
+        
+      - name: "batch_100"
+        batch_size: 100
+        num_updates: 5000
+        insert_ratio: 0.5
+        update_ratio: 0.5
+        delete_ratio: 0.0
+        
+      - name: "batch_1000"
+        batch_size: 1000
+        num_updates: 5000
+        insert_ratio: 0.5
+        update_ratio: 0.5
+        delete_ratio: 0.0
+
+  - name: "workload_pattern_analysis"
+    description: "Analyze different update patterns"
+    algorithms: ["fresh_diskann", "mnru", "wolverine"] 
+    datasets: ["sift1m"]
+    output_dir: "results/workload_patterns"
+    num_runs: 3
+    measure_recall: true
+    
+    workloads:
+      - name: "insert_only"
+        num_updates: 5000
+        insert_ratio: 1.0
+        update_ratio: 0.0
+        delete_ratio: 0.0
+        search_ratio: 0.1
+        
+      - name: "update_only" 
+        num_updates: 5000
+        insert_ratio: 0.0
+        update_ratio: 1.0
+        delete_ratio: 0.0
+        search_ratio: 0.1
+        
+      - name: "delete_heavy"
+        num_updates: 5000
+        insert_ratio: 0.2
+        update_ratio: 0.1
+        delete_ratio: 0.7
+        search_ratio: 0.1
+        
+      - name: "balanced_mix"
+        num_updates: 5000
+        insert_ratio: 0.33
+        update_ratio: 0.34
+        delete_ratio: 0.33
+        search_ratio: 0.1
+
+  - name: "memory_constrained"
+    description: "Test performance under memory constraints" 
+    algorithms: ["diskann", "fresh_diskann"]
+    datasets: ["sift1m", "gist1m"]
+    output_dir: "results/memory_constrained"
+    num_runs: 3
+    measure_recall: true
+    
+    memory_limits: ["2GB", "4GB", "8GB"]
+    
+    workloads:
+      - name: "standard_workload"
+        num_updates: 3000
+        num_queries: 2000
+        batch_size: 1
+        insert_ratio: 0.33
+        update_ratio: 0.34
+        delete_ratio: 0.33
+        k: 10
+        search_ratio: 0.1
+
+# Global experiment settings
+global_settings:
+  timeout_minutes: 60        # Max time per experiment
+  memory_limit_gb: 16        # Default memory limit
+  enable_profiling: false    # Enable detailed profiling
+  save_intermediate: true    # Save intermediate results
+  
+# Output configuration
+output:
+  formats: ["csv", "json"]   # Output formats
+  generate_plots: true       # Auto-generate plots
+  plot_formats: ["png", "pdf"]
+  
+# Statistical analysis
+statistics:
+  confidence_interval: 0.95
+  outlier_detection: true
+  significance_test: "t-test" # t-test, wilcoxon, etc.
+  
+# Performance thresholds for alerts
+thresholds:
+  max_update_latency_ms: 1000
+  min_throughput_ops_per_sec: 100
+  min_recall_at_10: 0.8

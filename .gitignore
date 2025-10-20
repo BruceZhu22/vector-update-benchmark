@@ -1,0 +1,55 @@
+# Build directories
+build/
+*/build/
+
+# Results and logs
+results/raw_data/
+results/logs/
+results/plots/
+results/analysis/
+*.log
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+temp/
+tmp/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# Datasets (optional - comment out if you want to track datasets)
+datasets/*.fvecs
+datasets/*.bvecs
+datasets/*.bin
+datasets/*.ivecs
+datasets/temp/
+
+# Algorithm-specific ignores
+algorithms/*/build/
+algorithms/*/.git/

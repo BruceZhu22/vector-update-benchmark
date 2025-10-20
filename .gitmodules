@@ -1,0 +1,3 @@
+[submodule "algorithms/diskann"]
+	path = algorithms/diskann
+	url = https://github.com/microsoft/DiskANN.git
