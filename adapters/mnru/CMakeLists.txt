@@ -1,10 +1,7 @@
 # MN-RU Adapter
+# Uses the MN-RU (Multi-Node Routing Update) algorithm based on hnswlib_method7
 
-# Find MN-RU
-set(MNRU_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../algorithms/mnru)
-
-# Include MN-RU headers
-include_directories(${MNRU_ROOT}/include)
+set(MNRU_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../algorithms/MN-RU)
 
 # Create MN-RU adapter library
 add_library(mnru_adapter STATIC
@@ -14,20 +11,21 @@ add_library(mnru_adapter STATIC
 target_include_directories(mnru_adapter PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/include
-    ${MNRU_ROOT}/include
+    # Include the MN-RU hnswlib_method7 headers
+    ${MNRU_ROOT}/external/hnswlib_method7
 )
 
 # Link required libraries
-find_package(OpenMP REQUIRED)
-target_link_libraries(mnru_adapter PUBLIC 
-    OpenMP::OpenMP_CXX
-    mnru_algorithm
-)
+find_package(OpenMP)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(mnru_adapter PUBLIC OpenMP::OpenMP_CXX)
+endif()
 
 # Set compile options
 target_compile_options(mnru_adapter PRIVATE 
     -march=native
     -O3
     -DNDEBUG
-    -fopenmp
 )
+
+# Note: hnswlib is header-only, so no need to link a library

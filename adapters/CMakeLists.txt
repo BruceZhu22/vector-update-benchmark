@@ -5,8 +5,8 @@ if(BUILD_DISKANN AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../algorithms/diskann)
     add_subdirectory(diskann)
 endif()
 
-# MN-RU adapter
-if(BUILD_MNRU AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../algorithms/mnru)
+# MN-RU adapter (uses header-only hnswlib_method7 from MN-RU)
+if(BUILD_MNRU AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../algorithms/MN-RU)
     add_subdirectory(mnru)
 endif()
 

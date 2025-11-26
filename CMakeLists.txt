@@ -76,9 +76,8 @@ if(BUILD_WOLVERINE)
     add_subdirectory(algorithms/wolverine)
 endif()
 
-if(BUILD_MNRU)
-    add_subdirectory(algorithms/mnru)
-endif()
+# MN-RU is header-only (uses hnswlib_method7), no separate library needed
+# The adapter directly includes the headers
 
 if(BUILD_DISKANN)
     add_subdirectory(algorithms/diskann)
@@ -126,10 +125,10 @@ else()
     set(BUILD_DISKANN OFF)
 endif()
 
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/algorithms/mnru)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/algorithms/MN-RU)
     message(STATUS "MN-RU source found")
 else()
-    message(WARNING "MN-RU source not found in algorithms/mnru")
+    message(WARNING "MN-RU source not found in algorithms/MN-RU")
     set(BUILD_MNRU OFF)
 endif()
 
