@@ -3,8 +3,15 @@
 #include "vector_index_adapter.hpp"
 #include <memory>
 
-// Include the MN-RU hnswlib implementation (method7)
-#include "hnswlib/hnswlib.h"
+// We need to use a different namespace to avoid conflicts with the main hnswlib
+// The MN-RU hnswlib_method7 implementation is included only in the .cpp file
+// and wrapped in a separate namespace
+
+// Forward declarations for MN-RU internal types
+namespace mnru_internal {
+    class L2Space;
+    template<typename dist_t> class HierarchicalNSW;
+}
 
 namespace vub {
 
@@ -63,8 +70,9 @@ public:
 
 private:
     // HNSW index using MN-RU method7 implementation
-    std::unique_ptr<hnswlib::L2Space> space_;
-    std::unique_ptr<hnswlib::HierarchicalNSW<float>> index_;
+    // Using void* to hide implementation details and avoid namespace conflicts
+    void* space_ptr_ = nullptr;
+    void* index_ptr_ = nullptr;
     
     // Index state
     bool index_built_ = false;

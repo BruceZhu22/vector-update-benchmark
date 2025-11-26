@@ -8,6 +8,10 @@
 #include <iomanip>
 #include <set>
 #include <memory>
+#include <unordered_set>
+#include <unordered_map>
+#include <queue>
+#include <cmath>
 
 // Include our adapter interfaces
 #include "../include/vector_index_adapter.hpp"
@@ -158,7 +162,174 @@ std::vector<std::vector<int>> load_ivecs(const std::string& filename, int max_ve
     return vectors;
 }
 
-// Evaluate search performance
+// ===========================================================================
+// Dynamic Ground Truth Computation
+// ===========================================================================
+
+// Compute ground truth for a single query based on currently active vectors
+// This is the key function that fixes the recall calculation after updates
+std::vector<size_t> compute_single_query_ground_truth(
+    const std::vector<float>& query,
+    const std::unordered_map<size_t, std::vector<float>>& active_vectors,  // id -> vector
+    int k = 10) {
+    
+    if (active_vectors.empty()) return {};
+    
+    // Use a min-heap to find top-k nearest neighbors (by L2 distance)
+    // pair: (distance, id) - we want smallest distances
+    std::priority_queue<std::pair<float, size_t>> max_heap;  // max-heap for maintaining k smallest
+    
+    for (const auto& [id, vec] : active_vectors) {
+        // Compute L2 squared distance
+        float dist = 0.0f;
+        for (size_t d = 0; d < query.size() && d < vec.size(); ++d) {
+            float diff = query[d] - vec[d];
+            dist += diff * diff;
+        }
+        
+        if (max_heap.size() < static_cast<size_t>(k)) {
+            max_heap.push({dist, id});
+        } else if (dist < max_heap.top().first) {
+            max_heap.pop();
+            max_heap.push({dist, id});
+        }
+    }
+    
+    // Extract results (in reverse order - we need nearest first)
+    std::vector<std::pair<float, size_t>> sorted_results;
+    while (!max_heap.empty()) {
+        sorted_results.push_back(max_heap.top());
+        max_heap.pop();
+    }
+    
+    // Reverse to get nearest first
+    std::reverse(sorted_results.begin(), sorted_results.end());
+    
+    std::vector<size_t> result;
+    result.reserve(sorted_results.size());
+    for (const auto& [dist, id] : sorted_results) {
+        result.push_back(id);
+    }
+    
+    return result;
+}
+
+// Compute dynamic ground truth for all queries based on currently active vectors
+std::vector<std::vector<size_t>> compute_dynamic_ground_truth(
+    const std::vector<std::vector<float>>& queries,
+    const std::unordered_map<size_t, std::vector<float>>& active_vectors,
+    int k = 10,
+    size_t max_queries = 1000) {
+    
+    std::cout << "Computing dynamic ground truth for " 
+              << std::min(queries.size(), max_queries) << " queries, "
+              << active_vectors.size() << " active vectors, k=" << k << "... " << std::flush;
+    
+    auto start = std::chrono::high_resolution_clock::now();
+    
+    std::vector<std::vector<size_t>> ground_truth;
+    ground_truth.reserve(std::min(queries.size(), max_queries));
+    
+    size_t num_queries_to_process = std::min(queries.size(), max_queries);
+    
+    #pragma omp parallel for schedule(dynamic, 10)
+    for (size_t i = 0; i < num_queries_to_process; ++i) {
+        auto gt = compute_single_query_ground_truth(queries[i], active_vectors, k);
+        
+        #pragma omp critical
+        {
+            if (ground_truth.size() <= i) {
+                ground_truth.resize(i + 1);
+            }
+            ground_truth[i] = std::move(gt);
+        }
+    }
+    
+    // Ensure size is correct (OMP parallel may not fill in order)
+    ground_truth.resize(num_queries_to_process);
+    
+    // Re-compute sequentially to ensure correctness (OMP critical can cause issues)
+    for (size_t i = 0; i < num_queries_to_process; ++i) {
+        if (ground_truth[i].empty()) {
+            ground_truth[i] = compute_single_query_ground_truth(queries[i], active_vectors, k);
+        }
+    }
+    
+    auto end = std::chrono::high_resolution_clock::now();
+    auto duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+    
+    std::cout << "Done (" << duration_ms << "ms)\n";
+    
+    return ground_truth;
+}
+
+// Evaluate recall using dynamic ground truth (new version)
+double evaluate_recall_dynamic(
+    VectorIndexAdapter* adapter, 
+    const std::vector<std::vector<float>>& queries,
+    const std::vector<std::vector<size_t>>& dynamic_ground_truth,  // Now uses size_t for IDs
+    int k = 10) {
+    
+    if (queries.empty() || dynamic_ground_truth.empty()) return 0.0;
+    
+    double total_recall = 0.0;
+    int evaluated_queries = 0;
+    
+    size_t num_queries = std::min(queries.size(), dynamic_ground_truth.size());
+    num_queries = std::min(num_queries, static_cast<size_t>(1000));
+    
+    for (size_t i = 0; i < num_queries; ++i) {
+        try {
+            Vector query_vector(queries[i]);
+            auto result = adapter->search(query_vector, k);
+            
+            if (result.neighbors.empty()) continue;
+            
+            // Convert retrieved IDs to set for fast lookup
+            std::set<size_t> retrieved_ids(result.neighbors.begin(), result.neighbors.end());
+            
+            // Get expected ground truth IDs
+            std::set<size_t> expected_ids;
+            for (int j = 0; j < std::min(k, static_cast<int>(dynamic_ground_truth[i].size())); ++j) {
+                expected_ids.insert(dynamic_ground_truth[i][j]);
+            }
+            
+            // Debug: print first few queries
+            if (i < 3 && evaluated_queries < 3) {
+                std::cout << "  Query " << i << ": Retrieved [";
+                int count = 0;
+                for (size_t id : result.neighbors) {
+                    if (count++ < 5) std::cout << id << " ";
+                }
+                std::cout << "...], Expected [";
+                count = 0;
+                for (size_t id : expected_ids) {
+                    if (count++ < 5) std::cout << id << " ";
+                }
+                std::cout << "...]\n";
+            }
+            
+            // Count intersection
+            int hits = 0;
+            for (size_t gt_id : expected_ids) {
+                if (retrieved_ids.count(gt_id)) {
+                    hits++;
+                }
+            }
+            
+            double recall = static_cast<double>(hits) / std::min(k, static_cast<int>(expected_ids.size()));
+            total_recall += recall;
+            evaluated_queries++;
+            
+        } catch (const std::exception& e) {
+            continue;
+        }
+    }
+    
+    return evaluated_queries > 0 ? total_recall / evaluated_queries : 0.0;
+}
+
+// Evaluate search performance (original version using static ground truth)
 double evaluate_recall(VectorIndexAdapter* adapter, 
                       const std::vector<std::vector<float>>& queries,
                       const std::vector<std::vector<int>>& ground_truth,
@@ -221,13 +392,15 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
                                        size_t insert_size = 50000,
                                        size_t k = 10,
                                        size_t num_queries = 1000,
-                                       size_t num_cycles = 5) {
+                                       size_t num_cycles = 5,
+                                       bool use_dynamic_gt = true) {  // NEW: option to use dynamic GT
     BenchmarkResults results;
     results.algorithm_name = algorithm_name;
     
     std::cout << "\n" << std::string(70, '=') << "\n";
     std::cout << "STARTING DYNAMIC BENCHMARK FOR: " << algorithm_name << "\n";
     std::cout << std::string(70, '=') << "\n";
+    std::cout << "Using " << (use_dynamic_gt ? "DYNAMIC" : "STATIC") << " ground truth computation\n";
     
     // Create adapter with error handling
     auto adapter = AdapterFactory::instance().create_adapter(algorithm_name);
@@ -257,7 +430,7 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
     std::string gt_file = (initial_size <= 10000) 
         ? "datasets/sift/sift_groundtruth_10k.ivecs" 
         : "datasets/sift/sift_groundtruth.ivecs";
-    auto ground_truth = load_ivecs(gt_file, num_queries);
+    auto static_ground_truth = load_ivecs(gt_file, num_queries);
     
     if (base_vectors.empty()) {
         throw std::runtime_error("Failed to load base vectors");
@@ -265,7 +438,13 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
     
     std::cout << "✓ Loaded " << base_vectors.size() << " base vectors, " 
               << query_vectors.size() << " queries, " 
-              << ground_truth.size() << " ground truth entries\n";
+              << static_ground_truth.size() << " static ground truth entries\n";
+    
+    // =========================================================================
+    // NEW: Track active vectors for dynamic ground truth computation
+    // =========================================================================
+    std::unordered_map<size_t, std::vector<float>> active_vectors;  // id -> vector data
+    std::unordered_map<size_t, size_t> new_id_to_vector_idx;  // Maps new IDs to base_vectors index
     
     // Phase 1: Build initial index
     std::cout << "\n🏗️  Building initial index with " << base_vectors.size() << " vectors...\n";
@@ -273,11 +452,15 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
     Dataset initial_dataset;
     for (size_t i = 0; i < base_vectors.size(); ++i) {
         initial_dataset.add_vector(Vector(base_vectors[i]));
+        // Track active vectors: initial vectors have ID = index
+        active_vectors[i] = base_vectors[i];
         
         if ((i + 1) % 100000 == 0) {
             std::cout << "Added " << (i + 1) << " vectors to dataset...\n";
         }
     }
+    
+    std::cout << "✓ Tracking " << active_vectors.size() << " active vectors for dynamic GT\n";
     
     auto build_start = std::chrono::high_resolution_clock::now();
     adapter->build_index(initial_dataset);
@@ -291,7 +474,14 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
     
     // Evaluate initial index quality (before any deletions/insertions)
     std::cout << "\n🔍 Evaluating initial index quality...\n";
-    double initial_recall = evaluate_recall(adapter.get(), query_vectors, ground_truth, k);
+    double initial_recall;
+    if (use_dynamic_gt) {
+        // Use dynamic GT for initial evaluation too (should match static for initial state)
+        auto initial_dynamic_gt = compute_dynamic_ground_truth(query_vectors, active_vectors, k, num_queries);
+        initial_recall = evaluate_recall_dynamic(adapter.get(), query_vectors, initial_dynamic_gt, k);
+    } else {
+        initial_recall = evaluate_recall(adapter.get(), query_vectors, static_ground_truth, k);
+    }
     std::cout << "✓ Initial Recall@" << k << ": " << std::fixed << std::setprecision(3) << initial_recall << "\n";
     
     // Phase 2: Dynamic operations (sliding window test)
@@ -359,6 +549,13 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
             }
         }
         
+        // =====================================================================
+        // NEW: Remove deleted vectors from active_vectors tracking
+        // =====================================================================
+        for (size_t id : ids_to_delete) {
+            active_vectors.erase(id);
+        }
+        
         window_start += delete_size;  // Slide window forward
         
         auto delete_end = std::chrono::high_resolution_clock::now();
@@ -379,6 +576,12 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
             size_t vector_idx = (window_start + window_size - delete_size + i) % base_vectors.size();
             Vector new_vector(base_vectors[vector_idx]);
             adapter->insert_vector(new_vector, new_id);
+            
+            // =====================================================================
+            // NEW: Add inserted vectors to active_vectors tracking
+            // =====================================================================
+            active_vectors[new_id] = base_vectors[vector_idx];
+            new_id_to_vector_idx[new_id] = vector_idx;
         }
         
         next_new_id += insert_size;
@@ -389,28 +592,46 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
         
         std::cout << "Done (" << std::fixed << std::setprecision(1) << insert_time << "ms)\n";
         
-        // Step 3: Evaluate search performance
-        std::cout << "Evaluating search performance... ";
-        auto search_start = std::chrono::high_resolution_clock::now();
+        // Step 3: Evaluate search performance with dynamic ground truth
+        std::cout << "Active vectors: " << active_vectors.size() << "\n";
         
-        double recall = evaluate_recall(adapter.get(), query_vectors, ground_truth, 10);
+        double recall;
+        if (use_dynamic_gt) {
+            // =====================================================================
+            // NEW: Compute dynamic ground truth based on current active vectors
+            // =====================================================================
+            auto dynamic_gt = compute_dynamic_ground_truth(query_vectors, active_vectors, k, num_queries);
+            
+            std::cout << "Evaluating search performance (dynamic GT)... ";
+            auto search_start = std::chrono::high_resolution_clock::now();
+            recall = evaluate_recall_dynamic(adapter.get(), query_vectors, dynamic_gt, k);
+            auto search_end = std::chrono::high_resolution_clock::now();
+            double search_time = std::chrono::duration_cast<std::chrono::milliseconds>(search_end - search_start).count();
+            results.cycle_search_times_ms.push_back(search_time);
+            
+            std::cout << "Done (" << std::fixed << std::setprecision(1) << search_time 
+                      << "ms, recall@" << k << ": " << std::fixed << std::setprecision(3) << recall << ")\n";
+        } else {
+            std::cout << "Evaluating search performance (static GT)... ";
+            auto search_start = std::chrono::high_resolution_clock::now();
+            recall = evaluate_recall(adapter.get(), query_vectors, static_ground_truth, k);
+            auto search_end = std::chrono::high_resolution_clock::now();
+            double search_time = std::chrono::duration_cast<std::chrono::milliseconds>(search_end - search_start).count();
+            results.cycle_search_times_ms.push_back(search_time);
+            
+            std::cout << "Done (" << std::fixed << std::setprecision(1) << search_time 
+                      << "ms, recall@" << k << ": " << std::fixed << std::setprecision(3) << recall << ")\n";
+        }
         
-        auto search_end = std::chrono::high_resolution_clock::now();
-        double search_time = std::chrono::duration_cast<std::chrono::milliseconds>(search_end - search_start).count();
-        results.cycle_search_times_ms.push_back(search_time);
         results.cycle_recall_at_10.push_back(recall);
-        
-        std::cout << "Done (" << std::fixed << std::setprecision(1) << search_time 
-                  << "ms, recall@10: " << std::fixed << std::setprecision(3) << recall << ")\n";
         
         // Get memory usage
         auto metrics = adapter->get_metrics();
         double memory_mb = metrics.memory_usage_bytes / (1024.0 * 1024.0);
         results.cycle_memory_usage_mb.push_back(memory_mb);
-        results.cycle_index_size.push_back(window_size);  // Window size stays constant
+        results.cycle_index_size.push_back(active_vectors.size());
         
-        std::cout << "Active vectors: " << window_size << ", Memory: " 
-                  << std::fixed << std::setprecision(1) << memory_mb << "MB\n";
+        std::cout << "Memory: " << std::fixed << std::setprecision(1) << memory_mb << "MB\n";
     }
     
     return results;
@@ -427,6 +648,7 @@ int main(int argc, char* argv[]) {
         size_t k = 10;
         size_t num_queries = 1000;
         size_t num_cycles = 5;
+        bool use_dynamic_gt = true;  // NEW: default to dynamic GT
         
         for (int i = 1; i < argc; i++) {
             std::string arg = argv[i];
@@ -446,6 +668,10 @@ int main(int argc, char* argv[]) {
                 num_queries = std::stoull(argv[++i]);
             } else if (arg == "--num-cycles" && i + 1 < argc) {
                 num_cycles = std::stoull(argv[++i]);
+            } else if (arg == "--dynamic-gt") {
+                use_dynamic_gt = true;
+            } else if (arg == "--static-gt") {
+                use_dynamic_gt = false;
             }
         }
         
@@ -458,7 +684,8 @@ int main(int argc, char* argv[]) {
         std::cout << "  - Insert size: " << insert_size << "\n";
         std::cout << "  - Cycles: " << num_cycles << "\n";
         std::cout << "  - k: " << k << "\n";
-        std::cout << "  - Queries: " << num_queries << "\n\n";
+        std::cout << "  - Queries: " << num_queries << "\n";
+        std::cout << "  - Ground Truth: " << (use_dynamic_gt ? "DYNAMIC (accurate)" : "STATIC (may be inaccurate after updates)") << "\n\n";
         
         // Show available algorithms
         std::cout << "Available algorithms:\n";
@@ -483,7 +710,7 @@ int main(int argc, char* argv[]) {
                 std::cout << "Testing algorithm: " << algo << "\n";
                 std::cout << std::string(70, '-') << "\n";
                 
-                auto results = run_dynamic_benchmark(algo, initial_size, delete_size, insert_size, k, num_queries, num_cycles);
+                auto results = run_dynamic_benchmark(algo, initial_size, delete_size, insert_size, k, num_queries, num_cycles, use_dynamic_gt);
                 results.print_summary();
                 all_results.push_back(results);
                 

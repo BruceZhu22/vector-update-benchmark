@@ -20,7 +20,7 @@ namespace {
         // by explicitly referencing adapter classes
         [[maybe_unused]] auto w = WolverineAdapter{};
         [[maybe_unused]] auto m = MNRUAdapter{};
-        [[maybe_unused]] auto s = SmartDiskANNAdapter{};
+        [[maybe_unused]] auto c = CleANNAdapter{};
         [[maybe_unused]] auto h = HNSWAdapter{};
     }
 }

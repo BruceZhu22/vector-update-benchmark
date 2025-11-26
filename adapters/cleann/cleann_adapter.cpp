@@ -227,6 +227,12 @@ void CleANNAdapter::delete_vector(size_t id) {
     try {
         index_->lazy_delete(static_cast<uint32_t>(id));
         
+        // Note: For single deletes, we don't call consolidate_deletes immediately
+        // because it's expensive. The caller should either:
+        // 1. Use batch_delete for multiple deletions (which calls consolidate)
+        // 2. Manually call consolidate_deletes periodically
+        // This matches how CleANN is designed to be used.
+        
         auto end_time = std::chrono::high_resolution_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
         double operation_time_ms = duration.count() / 1000.0;
@@ -259,6 +265,31 @@ void CleANNAdapter::batch_delete(const std::vector<size_t>& ids) {
         
         if (!failed_tags.empty()) {
             std::cerr << "Warning: " << failed_tags.size() << " deletions failed" << std::endl;
+        }
+        
+        // =====================================================================
+        // CRITICAL FIX: Call consolidate_deletes to repair graph after deletions
+        // Without this, deleted nodes remain in the graph and recall drops!
+        // =====================================================================
+        // Create parameters for consolidation
+        diskann::IndexWriteParametersBuilder wp_builder(
+            static_cast<uint32_t>(L_),     // search_list_size (L)
+            static_cast<uint32_t>(L_),     // insert_list_size
+            static_cast<uint32_t>(max_degree_),  // max_degree
+            10, 30, 60, 80,  // bridge parameters (not used for consolidate)
+            0.1f,  // bridge_prob
+            static_cast<uint32_t>(max_degree_ * 0.75)  // cleaning_threshold
+        );
+        wp_builder.with_alpha(1.2f)
+                 .with_saturate_graph(false)
+                 .with_max_occlusion_size(500)
+                 .with_num_threads(4);
+        auto wp = wp_builder.build();
+        
+        // Consolidate deletes - this repairs the graph by reconnecting neighbors
+        auto report = index_->consolidate_deletes(wp);
+        if (report._status != diskann::consolidation_report::status_code::SUCCESS) {
+            std::cerr << "Warning: consolidate_deletes returned non-success status" << std::endl;
         }
         
         auto end_time = std::chrono::high_resolution_clock::now();
@@ -306,19 +337,23 @@ SearchResult CleANNAdapter::search(const Vector& query, size_t k) {
         const float* query_data = query.raw_data();
         
         // Prepare result containers  
-        std::vector<uint32_t> indices(k);
+        std::vector<uint32_t> tags(k);       // Tags (external IDs)
         std::vector<float> distances(k);
+        std::vector<float*> res_vectors;     // Empty - we don't need result vectors
         
-        // Use regular search with proper L parameter
-        // Critical: L_ must be >= k (now L_=100, k=10, so satisfied)
-        index_->search(query_data, k, static_cast<uint32_t>(L_), indices.data(), distances.data());
+        // CRITICAL FIX: Use search_with_tags instead of search
+        // search() returns internal location IDs which get reused after delete
+        // search_with_tags() returns the actual tag IDs that we use as external IDs
+        size_t num_results = index_->search_with_tags(
+            query_data, k, static_cast<uint32_t>(L_), 
+            tags.data(), distances.data(), res_vectors, false);
         
-        // Convert results
-        result.neighbors.reserve(k);
-        result.distances.reserve(k);
+        // Convert results - only use valid results returned
+        result.neighbors.reserve(num_results);
+        result.distances.reserve(num_results);
         
-        for (size_t i = 0; i < k; ++i) {
-            result.neighbors.push_back(static_cast<size_t>(indices[i]));
+        for (size_t i = 0; i < num_results; ++i) {
+            result.neighbors.push_back(static_cast<size_t>(tags[i]));
             result.distances.push_back(distances[i]);
         }
         

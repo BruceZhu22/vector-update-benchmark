@@ -1,14 +1,25 @@
+// MN-RU Adapter Implementation
+// Uses the MN-RU hnswlib_method7 implementation
+
 #include "mnru_adapter.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <chrono>
 #include <algorithm>
 
+// Include the MN-RU hnswlib_method7 directly (no namespace wrapping)
+// This works because mnru_adapter.cpp is compiled as a separate translation unit
+#include "hnswlib/hnswlib.h"
+
 namespace vub {
 
+// Cast helpers - using hnswlib types directly
+#define MNRU_SPACE() (static_cast<hnswlib::L2Space*>(space_ptr_))
+#define MNRU_INDEX() (static_cast<hnswlib::HierarchicalNSW<float>*>(index_ptr_))
+
 MNRUAdapter::MNRUAdapter() 
-    : space_(nullptr)
-    , index_(nullptr)
+    : space_ptr_(nullptr)
+    , index_ptr_(nullptr)
     , index_built_(false)
     , dimension_(0)
     , max_elements_(100000)
@@ -20,10 +31,15 @@ MNRUAdapter::MNRUAdapter()
 }
 
 MNRUAdapter::~MNRUAdapter() {
-    // unique_ptr handles cleanup automatically
-    // Order matters: index_ must be destroyed before space_
-    index_.reset();
-    space_.reset();
+    // Clean up in correct order
+    if (index_ptr_) {
+        delete MNRU_INDEX();
+        index_ptr_ = nullptr;
+    }
+    if (space_ptr_) {
+        delete MNRU_SPACE();
+        space_ptr_ = nullptr;
+    }
 }
 
 void MNRUAdapter::set_parameters(const std::unordered_map<std::string, std::string>& params) {
@@ -54,24 +70,23 @@ void MNRUAdapter::build_index(const Dataset& dataset) {
     max_elements_ = std::max(max_elements_, dataset_size + 10000);
     
     // Create L2 space
-    space_ = std::make_unique<hnswlib::L2Space>(dimension_);
+    space_ptr_ = new hnswlib::L2Space(dimension_);
     
-    // Create HNSW index
-    // MN-RU uses the same constructor as standard HNSW
-    index_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
-        space_.get(),
+    // Create HNSW index using MN-RU's method7 implementation
+    index_ptr_ = new hnswlib::HierarchicalNSW<float>(
+        MNRU_SPACE(),
         max_elements_,
         M_,
         ef_construction_
     );
     
     // Set search ef parameter
-    index_->setEf(ef_search_);
+    MNRU_INDEX()->setEf(ef_search_);
     
     // Insert all vectors
     for (size_t i = 0; i < dataset_size; ++i) {
         const auto& vec = dataset[i];
-        index_->addPoint(vec.raw_data(), i);
+        MNRU_INDEX()->addPoint(vec.raw_data(), i);
     }
     
     current_count_ = dataset_size;
@@ -87,120 +102,82 @@ void MNRUAdapter::load_index(const std::string& filename) {
         throw std::runtime_error("Dimension must be set before loading index");
     }
     
-    space_ = std::make_unique<hnswlib::L2Space>(dimension_);
-    index_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
-        space_.get(),
+    space_ptr_ = new hnswlib::L2Space(dimension_);
+    index_ptr_ = new hnswlib::HierarchicalNSW<float>(
+        MNRU_SPACE(),
         filename
     );
-    index_->setEf(ef_search_);
+    MNRU_INDEX()->setEf(ef_search_);
     
-    current_count_ = index_->getCurrentElementCount();
+    current_count_ = MNRU_INDEX()->getCurrentElementCount();
     index_built_ = true;
 }
 
 void MNRUAdapter::save_index(const std::string& filename) {
-    if (!index_built_ || !index_) {
-        throw std::runtime_error("Cannot save index that hasn't been built");
+    if (!index_built_ || !index_ptr_) {
+        throw std::runtime_error("No index built to save");
     }
-    index_->saveIndex(filename);
+    MNRU_INDEX()->saveIndex(filename);
 }
 
 void MNRUAdapter::insert_vector(const Vector& vector, size_t id) {
-    if (!index_built_ || !index_) {
+    if (!index_built_ || !index_ptr_) {
         throw std::runtime_error("Index not built");
     }
     
-    auto start_time = std::chrono::high_resolution_clock::now();
+    auto start = std::chrono::high_resolution_clock::now();
     
-    // Check if we need to resize
-    if (current_count_ >= max_elements_) {
-        // HNSW doesn't support dynamic resize well, so we need to handle this
-        throw std::runtime_error("Index capacity exceeded. Cannot insert more vectors.");
-    }
-    
-    // Add point to index
-    // Note: MN-RU's addPoint will call updatePoint if label already exists
-    index_->addPoint(vector.raw_data(), id);
+    MNRU_INDEX()->addPoint(vector.raw_data(), id);
     current_count_++;
-    
-    auto end_time = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-    double current_latency = duration.count() / 1000.0;
-    
-    total_insert_time_ms_ += current_latency;
     insert_count_++;
-    metrics_.insert_latency_ms = total_insert_time_ms_ / insert_count_;
+    
+    auto end = std::chrono::high_resolution_clock::now();
+    total_insert_time_ms_ += std::chrono::duration<double, std::milli>(end - start).count();
 }
 
 void MNRUAdapter::update_vector(size_t id, const Vector& new_vector) {
-    if (!index_built_ || !index_) {
+    if (!index_built_ || !index_ptr_) {
         throw std::runtime_error("Index not built");
     }
     
-    auto start_time = std::chrono::high_resolution_clock::now();
+    auto start = std::chrono::high_resolution_clock::now();
     
-    // MN-RU's addPoint automatically handles updates via updatePoint
-    // when the label already exists
-    index_->addPoint(new_vector.raw_data(), id);
+    // Use MN-RU's updatePoint method with neighbor repair
+    // repairConnectionsForUpdate(dataPoint, entryPointId, dataPointId, dataPointLevel, maxLevel)
+    MNRU_INDEX()->updatePoint(new_vector.raw_data(), id, 1.0f);
+    // Get the entry point and max level from the index
+    auto entry_point = MNRU_INDEX()->enterpoint_node_;
+    auto max_level = MNRU_INDEX()->maxlevel_;
+    MNRU_INDEX()->repairConnectionsForUpdate(new_vector.raw_data(), entry_point, id, 0, max_level);
     
-    auto end_time = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-    double current_latency = duration.count() / 1000.0;
-    
-    total_update_time_ms_ += current_latency;
     update_count_++;
-    metrics_.update_latency_ms = total_update_time_ms_ / update_count_;
+    
+    auto end = std::chrono::high_resolution_clock::now();
+    total_update_time_ms_ += std::chrono::duration<double, std::milli>(end - start).count();
 }
 
 void MNRUAdapter::delete_vector(size_t id) {
-    if (!index_built_ || !index_) {
+    if (!index_built_ || !index_ptr_) {
         throw std::runtime_error("Index not built");
     }
     
-    auto start_time = std::chrono::high_resolution_clock::now();
+    auto start = std::chrono::high_resolution_clock::now();
     
-    // Use mark delete (lazy deletion)
-    index_->markDelete(id);
+    // Use markDelete for soft deletion
+    MNRU_INDEX()->markDelete(id);
     if (current_count_ > 0) {
         current_count_--;
     }
-    
-    auto end_time = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-    double current_latency = duration.count() / 1000.0;
-    
-    total_delete_time_ms_ += current_latency;
     delete_count_++;
-    metrics_.delete_latency_ms = total_delete_time_ms_ / delete_count_;
+    
+    auto end = std::chrono::high_resolution_clock::now();
+    total_delete_time_ms_ += std::chrono::duration<double, std::milli>(end - start).count();
 }
 
 void MNRUAdapter::batch_delete(const std::vector<size_t>& ids) {
-    if (!index_built_ || !index_) {
-        throw std::runtime_error("Index not built");
-    }
-    if (ids.empty()) return;
-    
-    auto start_time = std::chrono::high_resolution_clock::now();
-    
     for (size_t id : ids) {
-        try {
-            index_->markDelete(id);
-            if (current_count_ > 0) {
-                current_count_--;
-            }
-        } catch (const std::exception& e) {
-            // Log but continue with other deletions
-            std::cerr << "Warning: Failed to delete ID " << id << ": " << e.what() << std::endl;
-        }
+        delete_vector(id);
     }
-    
-    auto end_time = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-    double total_latency = duration.count() / 1000.0;
-    
-    total_delete_time_ms_ += total_latency;
-    delete_count_ += ids.size();
-    metrics_.delete_latency_ms = total_delete_time_ms_ / delete_count_;
 }
 
 void MNRUAdapter::batch_update(const std::vector<UpdateOperation>& operations) {
@@ -220,40 +197,41 @@ void MNRUAdapter::batch_update(const std::vector<UpdateOperation>& operations) {
 }
 
 SearchResult MNRUAdapter::search(const Vector& query, size_t k) {
-    if (!index_built_ || !index_) {
-        throw std::runtime_error("Index not built");
+    SearchResult result;
+    
+    if (!index_built_ || !index_ptr_) {
+        return result;
     }
     
-    SearchResult result;
-    auto start_time = std::chrono::high_resolution_clock::now();
+    auto start = std::chrono::high_resolution_clock::now();
     
-    // Perform k-NN search
-    auto knn_result = index_->searchKnn(query.raw_data(), k);
+    // Set ef for search
+    MNRU_INDEX()->setEf(std::max(k, ef_search_));
     
-    // Convert results (note: priority queue returns furthest first)
-    result.neighbors.reserve(k);
-    result.distances.reserve(k);
+    // Perform search
+    auto knn_result = MNRU_INDEX()->searchKnn(query.raw_data(), k);
     
-    std::vector<std::pair<float, size_t>> temp_results;
-    temp_results.reserve(k);
+    // Extract results (knn_result is a priority queue)
+    result.neighbors.reserve(knn_result.size());
+    result.distances.reserve(knn_result.size());
     
+    std::vector<std::pair<float, size_t>> sorted_results;
     while (!knn_result.empty()) {
-        auto& top = knn_result.top();
-        temp_results.emplace_back(top.first, top.second);
+        auto top = knn_result.top();
+        sorted_results.push_back({top.first, top.second});
         knn_result.pop();
     }
     
-    // Reverse to get closest first
-    std::reverse(temp_results.begin(), temp_results.end());
+    // Reverse to get nearest first
+    std::reverse(sorted_results.begin(), sorted_results.end());
     
-    for (const auto& [dist, label] : temp_results) {
-        result.neighbors.push_back(label);
+    for (const auto& [dist, id] : sorted_results) {
+        result.neighbors.push_back(id);
         result.distances.push_back(dist);
     }
     
-    auto end_time = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-    result.search_time_ms = duration.count() / 1000.0;
+    auto end = std::chrono::high_resolution_clock::now();
+    result.search_time_ms = std::chrono::duration<double, std::milli>(end - start).count();
     
     return result;
 }
@@ -271,7 +249,23 @@ std::vector<SearchResult> MNRUAdapter::batch_search(const std::vector<Vector>& q
 
 UpdateMetrics MNRUAdapter::get_metrics() {
     metrics_.memory_usage_bytes = get_memory_usage();
-    metrics_.index_size_bytes = get_index_size();
+    metrics_.index_size_bytes = get_index_size() * dimension_ * sizeof(float);
+    
+    // Store counts as custom metrics
+    metrics_.add_custom_metric("insert_count", static_cast<double>(insert_count_));
+    metrics_.add_custom_metric("update_count", static_cast<double>(update_count_));
+    metrics_.add_custom_metric("delete_count", static_cast<double>(delete_count_));
+    
+    if (insert_count_ > 0) {
+        metrics_.insert_latency_ms = total_insert_time_ms_ / insert_count_;
+    }
+    if (update_count_ > 0) {
+        metrics_.update_latency_ms = total_update_time_ms_ / update_count_;
+    }
+    if (delete_count_ > 0) {
+        metrics_.delete_latency_ms = total_delete_time_ms_ / delete_count_;
+    }
+    
     return metrics_;
 }
 
@@ -286,22 +280,26 @@ void MNRUAdapter::reset_metrics() {
 }
 
 size_t MNRUAdapter::get_memory_usage() const {
-    if (!index_) return 0;
+    if (!index_ptr_) return 0;
     
-    // Estimate memory usage based on index structure
-    // Each element: vector data + links + label
-    size_t vector_size = dimension_ * sizeof(float);
-    size_t links_size = (M_ * 2 + M_) * sizeof(unsigned int); // level 0 + avg other levels
-    size_t per_element = vector_size + links_size + sizeof(size_t);
-    
-    return current_count_ * per_element;
+    // Estimate based on HNSW structure
+    size_t vector_size = current_count_ * dimension_ * sizeof(float);
+    size_t link_size = current_count_ * M_ * 2 * sizeof(unsigned int);  // Approximate
+    return vector_size + link_size;
 }
 
 size_t MNRUAdapter::get_index_size() const {
     return current_count_;
 }
 
-// Register the adapter
-REGISTER_ADAPTER("mnru", MNRUAdapter);
+// Static registration using the REGISTER_ADAPTER macro pattern
+namespace {
+    static bool mnru_registered = []() {
+        ::vub::AdapterFactory::instance().register_adapter("mnru", []() {
+            return std::make_unique<MNRUAdapter>();
+        });
+        return true;
+    }();
+}
 
 } // namespace vub
