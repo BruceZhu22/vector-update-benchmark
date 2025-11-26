@@ -5,6 +5,7 @@
 #include <memory>
 #include <chrono>
 #include <unordered_map>
+#include <functional>
 
 namespace vub {
 
@@ -20,15 +21,15 @@ struct SearchResult;
 class Vector {
 public:
     Vector() = default;
-    Vector(const std::vector<float>& data) : data_(data) {}
-    Vector(std::vector<float>&& data) : data_(std::move(data)) {}
+    Vector(const std::vector<float>& data);
+    Vector(std::vector<float>&& data);
     
-    const std::vector<float>& data() const { return data_; }
-    std::vector<float>& data() { return data_; }
-    size_t dimension() const { return data_.size(); }
+    const std::vector<float>& data() const;
+    std::vector<float>& data();
+    size_t dimension() const;
     
-    const float* raw_data() const { return data_.data(); }
-    float* raw_data() { return data_.data(); }
+    const float* raw_data() const;
+    float* raw_data();
     
 private:
     std::vector<float> data_;
@@ -235,30 +236,10 @@ class AdapterFactory {
 public:
     using CreateFunction = std::function<std::unique_ptr<VectorIndexAdapter>()>;
     
-    static AdapterFactory& instance() {
-        static AdapterFactory factory;
-        return factory;
-    }
-    
-    void register_adapter(const std::string& name, CreateFunction create_func) {
-        creators_[name] = create_func;
-    }
-    
-    std::unique_ptr<VectorIndexAdapter> create_adapter(const std::string& name) {
-        auto it = creators_.find(name);
-        if (it != creators_.end()) {
-            return it->second();
-        }
-        return nullptr;
-    }
-    
-    std::vector<std::string> get_available_algorithms() const {
-        std::vector<std::string> algorithms;
-        for (const auto& pair : creators_) {
-            algorithms.push_back(pair.first);
-        }
-        return algorithms;
-    }
+    static AdapterFactory& instance();
+    void register_adapter(const std::string& name, CreateFunction create_func);
+    std::unique_ptr<VectorIndexAdapter> create_adapter(const std::string& name);
+    std::vector<std::string> get_available_algorithms() const;
     
 private:
     std::unordered_map<std::string, CreateFunction> creators_;
@@ -269,13 +250,15 @@ private:
  */
 #define REGISTER_ADAPTER(name, class_name) \
     namespace { \
-        bool registered_##class_name = []() { \
-            AdapterFactory::instance().register_adapter(name, \
-                []() -> std::unique_ptr<VectorIndexAdapter> { \
-                    return std::make_unique<class_name>(); \
-                }); \
-            return true; \
-        }(); \
+        struct adapter_registrar_##class_name { \
+            adapter_registrar_##class_name() { \
+                ::vub::AdapterFactory::instance().register_adapter(name, \
+                    []() -> std::unique_ptr<::vub::VectorIndexAdapter> { \
+                        return std::make_unique<class_name>(); \
+                    }); \
+            } \
+        }; \
+        static adapter_registrar_##class_name registrar_##class_name; \
     }
 
 } // namespace vub

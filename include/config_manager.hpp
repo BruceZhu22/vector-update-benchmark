@@ -12,10 +12,7 @@ namespace vub {
  */
 class ConfigManager {
 public:
-    static ConfigManager& instance() {
-        static ConfigManager manager;
-        return manager;
-    }
+    static ConfigManager& instance();
     
     void load_configs(const std::string& config_dir);
     

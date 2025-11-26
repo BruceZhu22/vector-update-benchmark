@@ -1,10 +1,77 @@
 # Experiment Configuration for Vector Update Benchmark
 
 experiments:
+  - name: "sift1m_dynamic_benchmark" 
+    description: "Comprehensive SIFT1M dynamic indexing benchmark - 1M initial build + 10 cycles of 50K deletions/insertions with search evaluation"
+    algorithms: ["cleann", "smart_diskann"]
+    datasets: ["sift1m"]
+    output_dir: "results/sift1m_dynamic"
+    num_runs: 1
+    measure_recall: true
+    
+    workloads:
+      - name: "dynamic_index_stress_test"
+        # Initial build phase
+        initial_dataset_size: 1000000
+        
+        # Dynamic operation cycles  
+        num_cycles: 10
+        delete_per_cycle: 50000
+        insert_per_cycle: 50000
+        batch_size: 1000
+        
+        # Search evaluation after each cycle
+        search_queries: 1000
+        k: 10
+        search_batch_size: 100
+        
+        # Interleave search during operations
+        interleave_search: true
+        search_frequency: 0.1  # Search after every 10% of operations
+        
+  - name: "cleann_vs_smart_diskann"
+    description: "Compare CleANN and Smart DiskANN adapters performance"
+    algorithms: ["cleann", "smart_diskann"]
+    datasets: ["sift"]
+    output_dir: "results/cleann_vs_smart_diskann"
+    num_runs: 2
+    measure_recall: true
+    
+    workloads:
+      - name: "mixed_operations"
+        num_updates: 800
+        num_queries: 100
+        batch_size: 50
+        insert_ratio: 0.5
+        update_ratio: 0.25
+        delete_ratio: 0.25
+        k: 10
+        interleave_search: true
+        search_ratio: 0.1
+        
+  - name: "smart_diskann_test"
+    description: "Test Smart DiskANN adapter with CleANN backend"
+    algorithms: ["smart_diskann"]
+    datasets: ["sift"]
+    output_dir: "results/smart_diskann_test"
+    num_runs: 1
+    measure_recall: true
+    
+    workloads:
+      - name: "mixed_operations"
+        num_updates: 800
+        num_queries: 100
+        batch_size: 50
+        insert_ratio: 0.5
+        update_ratio: 0.25
+        delete_ratio: 0.25
+        k: 10
+        interleave_search: true
+        search_ratio: 0.1
   - name: "basic_update_performance"
     description: "Basic comparison of update performance across algorithms"
-    algorithms: ["diskann", "fresh_diskann", "mnru", "wolverine"]
-    datasets: ["sift1m", "random_100k_128d"]
+    algorithms: ["cleann", "mnru", "wolverine", "hnsw"]
+    datasets: ["sift1m"]
     output_dir: "results/basic_update"
     num_runs: 3
     measure_recall: true
@@ -34,8 +101,8 @@ experiments:
 
   - name: "scalability_test"
     description: "Test scalability with different dataset sizes"
-    algorithms: ["fresh_diskann", "mnru", "wolverine"]
-    datasets: ["random_100k_128d", "sift1m", "random_1m_64d"]
+    algorithms: ["mnru", "wolverine"]
+    datasets: ["sift1m"]
     output_dir: "results/scalability"
     num_runs: 3
     measure_recall: true
@@ -146,6 +213,48 @@ experiments:
         delete_ratio: 0.33
         k: 10
         search_ratio: 0.1
+
+  - name: "sift1m_insert_delete_performance"
+    description: "SIFT 1M insert 10K + delete 10K performance test (repeat 10 times)"
+    algorithms: ["mnru", "wolverine"]
+    datasets: ["sift1m"]
+    output_dir: "results/sift1m_insert_delete"
+    num_runs: 10
+    measure_recall: true
+    
+    workloads:
+      - name: "insert_delete_10k"
+        num_updates: 20000      # 10k inserts + 10k deletes
+        num_queries: 1000       # Some queries to test search performance
+        batch_size: 1           # Individual operations
+        insert_ratio: 0.5       # 50% inserts (10k)
+        update_ratio: 0.0       # No updates
+        delete_ratio: 0.5       # 50% deletes (10k)
+        k: 10                   # Top-10 search
+        interleave_search: true
+        search_ratio: 0.05      # 5% of operations are searches
+        
+      - name: "batch_insert_delete_100"
+        num_updates: 20000      # Same total operations
+        num_queries: 1000
+        batch_size: 100         # Batch operations (100 at a time)
+        insert_ratio: 0.5
+        update_ratio: 0.0
+        delete_ratio: 0.5
+        k: 10
+        interleave_search: true
+        search_ratio: 0.05
+        
+      - name: "batch_insert_delete_1000"
+        num_updates: 20000      # Same total operations  
+        num_queries: 1000
+        batch_size: 1000        # Large batch operations
+        insert_ratio: 0.5
+        update_ratio: 0.0
+        delete_ratio: 0.5
+        k: 10
+        interleave_search: true
+        search_ratio: 0.05
 
 # Global experiment settings
 global_settings:

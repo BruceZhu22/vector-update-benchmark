@@ -36,12 +36,32 @@ else()
 endif()
 
 # Options for algorithm compilation
-option(BUILD_DISKANN "Build DiskANN adapter" ON)
-option(BUILD_FRESH_DISKANN "Build FreshDISKANN adapter" ON) 
+option(BUILD_DISKANN "Build DiskANN adapter" OFF)
+option(BUILD_FRESH_DISKANN "Build FreshDISKANN adapter" OFF) 
+option(BUILD_CLEANN "Build CleANN adapter" ON)
+option(BUILD_HNSW "Build HNSW adapter" ON)
 option(BUILD_MNRU "Build MN-RU adapter" ON)
 option(BUILD_WOLVERINE "Build Wolverine adapter" ON)
 option(BUILD_TESTS "Build unit tests" ON)
 option(BUILD_TOOLS "Build utility tools" ON)
+
+# DiskANN variant selection (mutually exclusive to avoid namespace conflicts)
+set(DISKANN_VARIANT "cleann" CACHE STRING "Choose DiskANN variant: original, cleann, both")
+set_property(CACHE DISKANN_VARIANT PROPERTY STRINGS "original" "cleann" "both")
+
+# Handle variant selection
+if(DISKANN_VARIANT STREQUAL "original")
+    set(BUILD_DISKANN ON)
+    set(BUILD_CLEANN OFF)
+    message(STATUS "Building with original DiskANN only")
+elseif(DISKANN_VARIANT STREQUAL "cleann") 
+    set(BUILD_DISKANN OFF)
+    set(BUILD_CLEANN ON)
+    message(STATUS "Building with CleANN only")
+elseif(DISKANN_VARIANT STREQUAL "both")
+    message(WARNING "Building both DiskANN variants may cause namespace conflicts")
+    # Keep user settings
+endif()
 
 # Include directories
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -50,6 +70,24 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/benchmark)
 # Framework core library
 add_subdirectory(src)
 add_subdirectory(benchmark)
+
+# Algorithm libraries
+if(BUILD_WOLVERINE)
+    add_subdirectory(algorithms/wolverine)
+endif()
+
+if(BUILD_MNRU)
+    add_subdirectory(algorithms/mnru)
+endif()
+
+if(BUILD_DISKANN)
+    add_subdirectory(algorithms/diskann)
+endif()
+
+# CleANN is built through the adapter CMakeLists.txt to avoid conflicts
+# if(BUILD_CLEANN)
+#     add_subdirectory(algorithms/CleANN)
+# endif()
 
 # Algorithm adapters
 add_subdirectory(adapters)
@@ -72,6 +110,8 @@ message(STATUS "C++ standard: ${CMAKE_CXX_STANDARD}")
 message(STATUS "MKL found: ${HAVE_MKL}")
 message(STATUS "Build DiskANN: ${BUILD_DISKANN}")
 message(STATUS "Build FreshDISKANN: ${BUILD_FRESH_DISKANN}")
+message(STATUS "Build CleANN: ${BUILD_CLEANN}")
+message(STATUS "Build HNSW: ${BUILD_HNSW}")
 message(STATUS "Build MN-RU: ${BUILD_MNRU}")
 message(STATUS "Build Wolverine: ${BUILD_WOLVERINE}")
 message(STATUS "Build tests: ${BUILD_TESTS}")

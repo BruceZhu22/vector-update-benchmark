@@ -192,6 +192,25 @@ void create_directory(const std::string& path);
  */
 std::string get_timestamp();
 
+/**
+ * @brief Generate synthetic dataset
+ */
+Dataset generate_synthetic_dataset(size_t num_vectors, size_t dimension, 
+                                 const std::string& distribution, 
+                                 uint32_t seed = 42);
+
+// Helper functions for different file formats
+void load_fvecs_dataset(const std::string& filename, Dataset& dataset);
+void load_bvecs_dataset(const std::string& filename, Dataset& dataset);
+void load_binary_dataset(const std::string& filename, Dataset& dataset);
+void load_text_dataset(const std::string& filename, Dataset& dataset);
+
+void save_binary_dataset(const Dataset& dataset, const std::string& filename);
+void save_text_dataset(const Dataset& dataset, const std::string& filename);
+
+void load_ivecs_ground_truth(const std::string& filename, std::vector<std::vector<size_t>>& ground_truth);
+void load_text_ground_truth(const std::string& filename, std::vector<std::vector<size_t>>& ground_truth);
+
 } // namespace utils
 
 } // namespace vub

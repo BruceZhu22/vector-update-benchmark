@@ -1,0 +1,174 @@
+SIFT1M Dynamic Benchmark
+========================
+Configuration:
+  - Algorithm: cleann
+  - Initial size: 10000
+  - Delete size: 1000
+  - Insert size: 1000
+  - k: 10
+  - Queries: 100
+
+Available algorithms:
+  - mnru
+  - wolverine
+  - hnsw
+  - diskann
+  - cleann
+
+
+----------------------------------------------------------------------
+Testing algorithm: cleann
+----------------------------------------------------------------------
+
+======================================================================
+STARTING DYNAMIC BENCHMARK FOR: cleann
+======================================================================
+✓ Created adapter: CleANN v1.0
+
+🔄 Loading SIFT dataset...
+Loaded 10000 vectors from datasets/sift/sift_base.fvecs
+Loaded 100 vectors from datasets/sift/sift_query.fvecs
+Loaded 100 ground truth vectors from datasets/sift/sift_groundtruth.ivecs
+✓ Loaded 10000 base vectors, 100 queries, 100 ground truth entries
+
+🏗️  Building initial index with 10000 vectors...
+L2: Using AVX2 distance computation DistanceL2Float
+Initializing with bridge probability 0
+Starting index build with 10000 points... 
+0% of index build completed.Starting final cleanup..Starting second pass..0% of index build second pass completed.Starting second pass final cleanup..done. Link time: 0.152196s
+Empty slot size: 1000000; max points: 1000000
+Index built with degree: max:0  avg:0  min:0  count(deg<2):10000
+✅ Initial index built in 0.86s
+
+🔄 Starting dynamic operations (1 cycle for quick test)...
+
+--- Cycle 1/1 ---
+Deleting 50,000 vectors... Delete tag not found 0
+Done (2.0ms)
+Inserting 50,000 vectors... Done (149.0ms)
+Evaluating search performance... Found pos: 0fewer than K elements 10 for query
+Debug Query 0: Retrieved IDs: 0 
+Ground Truth IDs: 435345 455537 561813 695756 701258 706771 708177 872728 932085 934876 
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Found pos: 0fewer than K elements 10 for query
+Done (2.0ms, recall@10: 0.000)
+Active vectors: 10000, Memory: 14.6MB
+
+============================================================
+BENCHMARK RESULTS SUMMARY - cleann v1.0
+============================================================
+Initial Build:
+  - Vectors: 10000
+  - Build time: 0.86s
+
+Cycle Performance (1 cycle, 50K deletes + 50K inserts):
+  - Average delete time: 2.0ms (50K ops)
+  - Average insert time: 149.0ms (50K ops)
+  - Average search time: 2.0ms (1K queries)
+  - Average recall@10: 0.000
+  - Average memory usage: 14.6MB
+  - Average throughput: 662252 ops/sec
+
+Per-Cycle Details:
+Cycle | Delete(ms) | Insert(ms) | Search(ms) | Recall@10 | Memory(MB)
+------|------------|------------|------------|-----------|----------
+    1 |        2.0 |      149.0 |        2.0 |     0.000 |      14.6
+✅ Successfully completed benchmark for cleann
+✅ Benchmark completed successfully!

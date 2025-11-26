@@ -1,0 +1,68 @@
+SIFT1M Dynamic Benchmark
+========================
+Configuration:
+  - Algorithm: wolverine
+  - Initial size: 10000
+  - Delete size: 1000
+  - Insert size: 1000
+  - k: 10
+  - Queries: 100
+
+Available algorithms:
+  - mnru
+  - wolverine
+  - hnsw
+  - diskann
+  - cleann
+
+
+----------------------------------------------------------------------
+Testing algorithm: wolverine
+----------------------------------------------------------------------
+
+======================================================================
+STARTING DYNAMIC BENCHMARK FOR: wolverine
+======================================================================
+ℹ️  Info: wolverine uses Monotonic Search Path Repair for efficient updates
+✓ Created adapter: Wolverine v1.0
+
+🔄 Loading SIFT dataset...
+Loaded 10000 vectors from datasets/sift/sift_base.fvecs
+Loaded 100 vectors from datasets/sift/sift_query.fvecs
+Loaded 100 ground truth vectors from datasets/sift/sift_groundtruth.ivecs
+✓ Loaded 10000 base vectors, 100 queries, 100 ground truth entries
+
+🏗️  Building initial index with 10000 vectors...
+✅ Initial index built in 1.27s
+
+🔄 Starting dynamic operations (1 cycle for quick test)...
+
+--- Cycle 1/1 ---
+Deleting 1000 vectors... Done (581.0ms)
+Inserting 1000 vectors... Done (154.0ms)
+Evaluating search performance... Debug Query 0: Retrieved IDs: 816 1045 1884 2176 2837 3752 2100190 2100224 2100816 2100882 
+Ground Truth IDs: 435345 455537 561813 695756 701258 706771 708177 872728 932085 934876 
+Done (3.0ms, recall@10: 0.093)
+Active vectors: 10000, Memory: 0.0MB
+
+============================================================
+BENCHMARK RESULTS SUMMARY - wolverine v1.0
+============================================================
+Initial Build:
+  - Vectors: 10000
+  - Build time: 1.27s
+
+Cycle Performance (1 cycle):
+  - Average delete time: 581.0ms
+  - Average insert time: 154.0ms
+  - Average search time: 3.0ms
+  - Average recall@10: 0.093
+  - Average memory usage: 0.0MB
+  - Average throughput: 136054 ops/sec
+
+Per-Cycle Details:
+Cycle | Delete(ms) | Insert(ms) | Search(ms) | Recall@10 | Memory(MB)
+------|------------|------------|------------|-----------|----------
+    1 |      581.0 |      154.0 |        3.0 |     0.093 |       0.0
+✅ Successfully completed benchmark for wolverine
+✅ Benchmark completed successfully!

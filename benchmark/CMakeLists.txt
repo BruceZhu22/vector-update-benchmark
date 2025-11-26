@@ -16,8 +16,25 @@ target_link_libraries(vector_update_benchmark
 )
 
 # Link algorithm adapters (they will be added conditionally)
-target_link_libraries(vector_update_benchmark
-    $<TARGET_NAME_IF_EXISTS:diskann_adapter>
-    $<TARGET_NAME_IF_EXISTS:mnru_adapter>
-    $<TARGET_NAME_IF_EXISTS:wolverine_adapter>
-)
+# Use --whole-archive to force linking of static initialization code
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    target_link_libraries(vector_update_benchmark
+        -Wl,--whole-archive
+        $<TARGET_NAME_IF_EXISTS:diskann_adapter>
+        $<TARGET_NAME_IF_EXISTS:cleann_adapter>
+        $<TARGET_NAME_IF_EXISTS:smart_diskann_adapter>
+        $<TARGET_NAME_IF_EXISTS:mnru_adapter>
+        $<TARGET_NAME_IF_EXISTS:wolverine_adapter>
+        $<TARGET_NAME_IF_EXISTS:hnsw_adapter>
+        -Wl,--no-whole-archive
+    )
+else()
+    target_link_libraries(vector_update_benchmark
+        $<TARGET_NAME_IF_EXISTS:diskann_adapter>
+        $<TARGET_NAME_IF_EXISTS:cleann_adapter>
+        $<TARGET_NAME_IF_EXISTS:smart_diskann_adapter>
+        $<TARGET_NAME_IF_EXISTS:mnru_adapter>
+        $<TARGET_NAME_IF_EXISTS:wolverine_adapter>
+        $<TARGET_NAME_IF_EXISTS:hnsw_adapter>
+    )
+endif()

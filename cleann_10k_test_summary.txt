@@ -1,0 +1,27 @@
+ CleANN 10K 测试成功完成！
+
+find /usr -name "*faiss*" 2>/dev/null | head -10
+- 算法: CleANN
+- 初始向量: 10,000 (但实际加载了全部 1M)
+<<: 1,000
+- 插入: 1,000  
+- k: 100
+- 查询: 100
+
+find /usr -name "*faiss*" 2>/dev/null | head -10
+ 构建时间: 9.02秒 (1M 向量)
+ 删除 50K: 41ms 
+ 插入 50K: 1737ms (1.7秒)
+ 搜索 1K 查询: 21ms
+ 内存使用: 769MB
+ 吞吐量: 56,243 ops/sec
+
+find /usr -name "*faiss*" 2>/dev/null | head -10
+  Recall@10 = 0.<<-10))))
+  大量 "fewer than K elements" 警告
+
+find /usr -name "*faiss*" 2>/dev/null | head -10
+1. 测试其他 4 个算法 (DiskANN, HNSW, MN-RU, Wolverine)
+2. 比较所有算法的性能
+3. 使用更合理的参数重新测试 CleANN
+

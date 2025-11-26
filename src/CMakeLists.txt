@@ -4,6 +4,7 @@ add_library(framework_core
     benchmark_framework.cpp  
     config_manager.cpp
     dataset.cpp
+    dataset_manager.cpp
     utils.cpp
 )
 

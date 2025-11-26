@@ -2,13 +2,14 @@
 
 datasets:
   - name: "sift1m"
-    path: "../datasets/sift/sift_base.fvecs"
+    path: "datasets/sift/sift_base.fvecs"
     format: "fvecs"
     size: 1000000
     dimension: 128
-    ground_truth_path: "../datasets/sift/sift_groundtruth.ivecs"
-    query_path: "../datasets/sift/sift_query.fvecs"
-    description: "SIFT 1M dataset - 128D SIFT descriptors"
+    ground_truth_path: "datasets/sift/sift_groundtruth.ivecs"
+    query_path: "datasets/sift/sift_query.fvecs"
+    learn_path: "datasets/sift/sift_learn.fvecs"
+    description: "SIFT 1M dataset - 128D SIFT descriptors (1M base vectors)"
     
   - name: "sift10m"
     path: "../datasets/sift/bigann_base.bvecs"  
