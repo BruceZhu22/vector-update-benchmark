@@ -24,6 +24,8 @@ void HNSWAdapter::set_parameters(const std::unordered_map<std::string, std::stri
             ef_search_ = std::stoul(value);
         } else if (key == "max_elements") {
             max_elements_ = std::stoul(value);
+        } else if (key == "metric" || key == "metric_type") {
+            metric_type_ = value;  // "L2" or "IP"
         }
     }
 }
@@ -35,9 +37,15 @@ void HNSWAdapter::build_index(const Dataset& dataset) {
         throw std::runtime_error("Cannot build index from empty dataset");
     }
     
-    // Initialize space and index
+    // Initialize space and index based on metric type
     dimension_ = dataset[0].dimension();
-    space_ = std::make_unique<hnswlib::L2Space>(dimension_);
+    if (metric_type_ == "IP" || metric_type_ == "ip" || metric_type_ == "MIPS" || metric_type_ == "mips" || metric_type_ == "inner_product") {
+        space_ = std::make_unique<hnswlib::InnerProductSpace>(dimension_);
+        std::cout << "HNSW: Using Inner Product (MIPS) distance" << std::endl;
+    } else {
+        space_ = std::make_unique<hnswlib::L2Space>(dimension_);
+        std::cout << "HNSW: Using L2 distance" << std::endl;
+    }
     
     size_t dataset_size = dataset.size();
     max_elements_ = std::max(max_elements_, dataset_size * 2); // Allow for growth

@@ -44,6 +44,8 @@ void CleANNAdapter::set_parameters(const std::unordered_map<std::string, std::st
             concurrent_updates_ = param.second == "true";
         } else if (param.first == "pq_dist_build") {
             pq_dist_build_ = param.second == "true";
+        } else if (param.first == "metric" || param.first == "metric_type") {
+            metric_type_ = param.second;  // "L2" or "IP"
         }
     }
 }
@@ -78,9 +80,20 @@ void CleANNAdapter::initialize_index() {
             4                              // num_search_threads
         );
         
+        // Determine metric type
+        diskann::Metric metric = diskann::Metric::L2;
+        if (metric_type_ == "IP" || metric_type_ == "ip" || 
+            metric_type_ == "MIPS" || metric_type_ == "mips" || 
+            metric_type_ == "inner_product" || metric_type_ == "INNER_PRODUCT") {
+            metric = diskann::Metric::INNER_PRODUCT;
+            std::cout << "CleANN: Using Inner Product (MIPS) distance" << std::endl;
+        } else {
+            std::cout << "CleANN: Using L2 distance" << std::endl;
+        }
+        
         // Create the index with specified parameters
         index_ = std::make_unique<diskann::Index<float, uint32_t>>(
-            diskann::Metric::L2, dimension_, max_points_,
+            metric, dimension_, max_points_,
             write_params, search_params, 0, true, enable_tags_,
             concurrent_updates_, pq_dist_build_
         );

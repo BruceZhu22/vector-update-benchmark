@@ -385,6 +385,8 @@ int main(int argc, char** argv) {
             params["ef_search"] = std::to_string(ef_search);
             params["M"] = std::to_string(M);
             params["max_elements"] = std::to_string(base_vectors.size() + 10000);
+            // Use Inner Product (MIPS) for Text2Image OOD dataset
+            params["metric"] = "IP";
             adapter->set_parameters(params);
             
             // Build index - convert to Dataset format

@@ -46,7 +46,7 @@ public:
 private:
     // HNSW specific members
     std::unique_ptr<hnswlib::HierarchicalNSW<float>> index_;
-    std::unique_ptr<hnswlib::L2Space> space_;
+    std::unique_ptr<hnswlib::SpaceInterface<float>> space_;  // Can be L2Space or InnerProductSpace
     
     // Configuration parameters
     size_t M_ = 16;                    // Number of bi-directional links for each node
@@ -54,6 +54,7 @@ private:
     size_t ef_search_ = 50;           // Size of the dynamic candidate list for search
     size_t max_elements_ = 1000000;   // Maximum number of elements
     size_t dimension_ = 128;          // Vector dimension
+    std::string metric_type_ = "L2";  // Distance metric: "L2" or "IP" (inner product/MIPS)
     
     // ID mapping for deletion support
     std::unordered_map<size_t, size_t> id_to_internal_;  // external_id -> internal_id

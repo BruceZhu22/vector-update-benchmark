@@ -17,6 +17,8 @@ void WolverineAdapter::set_parameters(const std::unordered_map<std::string, std:
             dimension_ = std::stoul(value);
         } else if (key == "max_elements") {
             max_elements_ = std::stoul(value);
+        } else if (key == "metric" || key == "metric_type") {
+            metric_type_ = value;  // "L2" or "IP"
         }
         // Add more parameter handling as needed
     }
@@ -25,7 +27,14 @@ void WolverineAdapter::set_parameters(const std::unordered_map<std::string, std:
 void WolverineAdapter::initialize_index() {
     if (!index_) {
         try {
-            index_ = wolverine::create_index();
+            // Determine metric type
+            wolverine::MetricType metric = wolverine::MetricType::L2;
+            if (metric_type_ == "IP" || metric_type_ == "ip" || 
+                metric_type_ == "MIPS" || metric_type_ == "mips" || 
+                metric_type_ == "inner_product") {
+                metric = wolverine::MetricType::IP;
+            }
+            index_ = wolverine::create_index("", metric);
             index_initialized_ = true;
         } catch (const std::exception& e) {
             throw std::runtime_error("Failed to initialize Wolverine index: " + std::string(e.what()));

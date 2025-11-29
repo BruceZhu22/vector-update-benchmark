@@ -63,3 +63,9 @@ algorithms/*/.git/
 algorithms/diskann/
 algorithms/mnru/
 algorithms/wolverine/
+
+# Large result files
+results/diskann_native_test/
+results/diskann_ood_native_test/*.bin
+results/diskann_ood_native_test/*_R64_*
+results/diskann_ood_native_test/*_gt*

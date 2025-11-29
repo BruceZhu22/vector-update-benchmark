@@ -64,6 +64,7 @@ private:
     bool enable_tags_;          // Enable tags
     bool concurrent_updates_;   // Enable concurrent updates
     bool pq_dist_build_;        // Use product quantization
+    std::string metric_type_ = "L2";  // Distance metric: "L2" or "IP" (inner product/MIPS)
     
     // Metrics tracking
     UpdateMetrics metrics_;

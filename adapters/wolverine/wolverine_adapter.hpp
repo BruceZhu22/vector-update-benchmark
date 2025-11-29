@@ -57,6 +57,7 @@ private:
     // Configuration
     size_t dimension_ = 0;
     size_t max_elements_ = 100000;
+    std::string metric_type_ = "L2";  // Distance metric: "L2" or "IP" (inner product/MIPS)
     
     // Metrics
     UpdateMetrics metrics_{};

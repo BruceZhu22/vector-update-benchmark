@@ -14,7 +14,6 @@
 namespace vub {
 
 // Cast helpers - using hnswlib types directly
-#define MNRU_SPACE() (static_cast<hnswlib::L2Space*>(space_ptr_))
 #define MNRU_INDEX() (static_cast<hnswlib::HierarchicalNSW<float>*>(index_ptr_))
 
 MNRUAdapter::MNRUAdapter() 
@@ -37,7 +36,8 @@ MNRUAdapter::~MNRUAdapter() {
         index_ptr_ = nullptr;
     }
     if (space_ptr_) {
-        delete MNRU_SPACE();
+        // Space can be either L2Space or InnerProductSpace
+        delete static_cast<hnswlib::SpaceInterface<float>*>(space_ptr_);
         space_ptr_ = nullptr;
     }
 }
@@ -52,6 +52,8 @@ void MNRUAdapter::set_parameters(const std::unordered_map<std::string, std::stri
             ef_search_ = std::stoul(value);
         } else if (key == "max_elements") {
             max_elements_ = std::stoul(value);
+        } else if (key == "metric" || key == "metric_type") {
+            metric_type_ = value;  // "L2" or "IP"
         }
     }
 }
@@ -66,15 +68,28 @@ void MNRUAdapter::build_index(const Dataset& dataset) {
     dimension_ = dataset.dimension();
     size_t dataset_size = dataset.size();
     
-    // Ensure we have enough capacity for future insertions
-    max_elements_ = std::max(max_elements_, dataset_size + 10000);
+    // Ensure we have enough capacity for future insertions (at least 10x initial size)
+    // This is critical for dynamic benchmarks that insert many new vectors
+    max_elements_ = std::max(max_elements_, dataset_size * 10);
     
-    // Create L2 space
-    space_ptr_ = new hnswlib::L2Space(dimension_);
+    // Create space based on metric type
+    bool use_ip = (metric_type_ == "IP" || metric_type_ == "ip" || 
+                   metric_type_ == "MIPS" || metric_type_ == "mips" || 
+                   metric_type_ == "inner_product");
+    if (use_ip) {
+        space_ptr_ = new hnswlib::InnerProductSpace(dimension_);
+        std::cout << "MN-RU: Using Inner Product (MIPS) distance" << std::endl;
+    } else {
+        space_ptr_ = new hnswlib::L2Space(dimension_);
+        std::cout << "MN-RU: Using L2 distance" << std::endl;
+    }
+    
+    // Cast helper macro needs update for space type
+    hnswlib::SpaceInterface<float>* space = static_cast<hnswlib::SpaceInterface<float>*>(space_ptr_);
     
     // Create HNSW index using MN-RU's method7 implementation
     index_ptr_ = new hnswlib::HierarchicalNSW<float>(
-        MNRU_SPACE(),
+        space,
         max_elements_,
         M_,
         ef_construction_
@@ -102,9 +117,19 @@ void MNRUAdapter::load_index(const std::string& filename) {
         throw std::runtime_error("Dimension must be set before loading index");
     }
     
-    space_ptr_ = new hnswlib::L2Space(dimension_);
+    // Create space based on metric type
+    bool use_ip = (metric_type_ == "IP" || metric_type_ == "ip" || 
+                   metric_type_ == "MIPS" || metric_type_ == "mips" || 
+                   metric_type_ == "inner_product");
+    if (use_ip) {
+        space_ptr_ = new hnswlib::InnerProductSpace(dimension_);
+    } else {
+        space_ptr_ = new hnswlib::L2Space(dimension_);
+    }
+    hnswlib::SpaceInterface<float>* space = static_cast<hnswlib::SpaceInterface<float>*>(space_ptr_);
+    
     index_ptr_ = new hnswlib::HierarchicalNSW<float>(
-        MNRU_SPACE(),
+        space,
         filename
     );
     MNRU_INDEX()->setEf(ef_search_);
