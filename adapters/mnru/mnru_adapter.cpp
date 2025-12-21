@@ -88,11 +88,15 @@ void MNRUAdapter::build_index(const Dataset& dataset) {
     hnswlib::SpaceInterface<float>* space = static_cast<hnswlib::SpaceInterface<float>*>(space_ptr_);
     
     // Create HNSW index using MN-RU's method7 implementation
+    // CRITICAL: Enable allow_replace_deleted for MN-RU's repair mechanism
+    // This allows deleted slots to be reused and triggers repairConnectionsForUpdate
     index_ptr_ = new hnswlib::HierarchicalNSW<float>(
         space,
         max_elements_,
         M_,
-        ef_construction_
+        ef_construction_,
+        100,   // random_seed
+        true   // allow_replace_deleted - KEY for MN-RU!
     );
     
     // Set search ef parameter
@@ -152,7 +156,8 @@ void MNRUAdapter::insert_vector(const Vector& vector, size_t id) {
     
     auto start = std::chrono::high_resolution_clock::now();
     
-    MNRU_INDEX()->addPoint(vector.raw_data(), id);
+    // Use replace_deleted=true to reuse deleted slots and trigger repair
+    MNRU_INDEX()->addPoint(vector.raw_data(), id, true);  // replace_deleted=true
     current_count_++;
     insert_count_++;
     
@@ -315,6 +320,53 @@ size_t MNRUAdapter::get_memory_usage() const {
 
 size_t MNRUAdapter::get_index_size() const {
     return current_count_;
+}
+
+DegreeStats MNRUAdapter::get_degree_stats() const {
+    DegreeStats stats;
+    if (!index_ptr_) return stats;
+    
+    auto* index = MNRU_INDEX();
+    size_t count = index->cur_element_count;
+    if (count == 0) return stats;
+    
+    stats.total_nodes = count;
+    stats.max_degree = 0;
+    stats.min_degree = SIZE_MAX;
+    size_t total_degree = 0;
+    stats.count_low_degree = 0;
+    
+    for (size_t i = 0; i < count; i++) {
+        // Get link list at level 0
+        auto* ll = index->get_linklist0(i);
+        size_t degree = index->getListCount(ll);
+        
+        total_degree += degree;
+        if (degree > stats.max_degree) stats.max_degree = degree;
+        if (degree < stats.min_degree) stats.min_degree = degree;
+        if (degree < 2) stats.count_low_degree++;
+    }
+    
+    stats.avg_degree = static_cast<double>(total_degree) / count;
+    return stats;
+}
+
+void MNRUAdapter::set_ef_search(size_t ef) {
+    ef_search_ = ef;
+    if (index_ptr_) {
+        MNRU_INDEX()->setEf(ef);
+    }
+}
+
+long MNRUAdapter::get_distance_computations() const {
+    if (!index_ptr_) return 0;
+    return MNRU_INDEX()->metric_distance_computations.load();
+}
+
+void MNRUAdapter::reset_distance_computations() {
+    if (index_ptr_) {
+        MNRU_INDEX()->metric_distance_computations.store(0);
+    }
 }
 
 // Static registration using the REGISTER_ADAPTER macro pattern

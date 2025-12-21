@@ -24,7 +24,10 @@
 
 // Include our adapter interfaces
 #include "../include/vector_index_adapter.hpp"
+// Conditionally include CleANN if available
+#ifdef BUILD_CLEANN
 #include "../adapters/cleann/cleann_adapter.hpp"
+#endif
 #include "../adapters/hnsw/hnsw_adapter.hpp"
 #include "../adapters/wolverine/wolverine_adapter.hpp"
 #include "../adapters/mnru/mnru_adapter.hpp"

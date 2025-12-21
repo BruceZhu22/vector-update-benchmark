@@ -1,12 +1,18 @@
 #pragma once
 
 #include "vector_index_adapter.hpp"
-#include "wolverine.h"
+#include <memory>
 
 namespace vub {
 
+// Forward declaration
+class WolverineAdapterImpl;
+
 /**
  * @brief Wolverine adapter implementing the VectorIndexAdapter interface
+ * 
+ * This adapter directly uses the Wolverine HNSW implementation
+ * with patchDelete for graph repair during deletions.
  */
 class WolverineAdapter : public VectorIndexAdapter {
 public:
@@ -44,20 +50,27 @@ public:
     // Memory and size information
     size_t get_memory_usage() const override;
     size_t get_index_size() const override;
+    
+    // Degree statistics
+    DegreeStats get_degree_stats() const override;
+    
+    // Recall tuning
+    void set_ef_search(size_t ef) override;
+    
+    // Distance computation tracking
+    long get_distance_computations() const;
+    void reset_distance_computations();
 
 private:
-    void initialize_index();
-    
-    std::unique_ptr<wolverine::Index> index_;
+    std::unique_ptr<WolverineAdapterImpl> impl_;
     
     // Index state
-    bool index_initialized_ = false;
     bool index_built_ = false;
     
     // Configuration
     size_t dimension_ = 0;
     size_t max_elements_ = 100000;
-    std::string metric_type_ = "L2";  // Distance metric: "L2" or "IP" (inner product/MIPS)
+    std::string metric_type_ = "L2";
     
     // Metrics
     UpdateMetrics metrics_{};

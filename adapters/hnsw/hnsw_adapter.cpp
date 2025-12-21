@@ -275,6 +275,52 @@ size_t HNSWAdapter::get_index_size() const {
     return get_memory_usage(); // For in-memory index, same as memory usage
 }
 
+DegreeStats HNSWAdapter::get_degree_stats() const {
+    DegreeStats stats;
+    if (!index_) return stats;
+    
+    size_t count = index_->getCurrentElementCount();
+    if (count == 0) return stats;
+    
+    stats.total_nodes = count;
+    stats.max_degree = 0;
+    stats.min_degree = SIZE_MAX;
+    size_t total_degree = 0;
+    stats.count_low_degree = 0;
+    
+    for (size_t i = 0; i < count; i++) {
+        // Get link list at level 0
+        auto* ll = index_->get_linklist0(i);
+        size_t degree = index_->getListCount(ll);
+        
+        total_degree += degree;
+        if (degree > stats.max_degree) stats.max_degree = degree;
+        if (degree < stats.min_degree) stats.min_degree = degree;
+        if (degree < 2) stats.count_low_degree++;
+    }
+    
+    stats.avg_degree = static_cast<double>(total_degree) / count;
+    return stats;
+}
+
+void HNSWAdapter::set_ef_search(size_t ef) {
+    ef_search_ = ef;
+    if (index_) {
+        index_->setEf(ef);
+    }
+}
+
+long HNSWAdapter::get_distance_computations() const {
+    if (!index_) return 0;
+    return index_->metric_distance_computations.load();
+}
+
+void HNSWAdapter::reset_distance_computations() {
+    if (index_) {
+        index_->metric_distance_computations.store(0);
+    }
+}
+
 // Register the adapter
 REGISTER_ADAPTER("hnsw", HNSWAdapter)
 

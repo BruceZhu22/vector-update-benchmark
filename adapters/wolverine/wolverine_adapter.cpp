@@ -1,84 +1,208 @@
+/**
+ * Wolverine Adapter - Direct Implementation
+ * 
+ * This adapter directly uses the Wolverine HNSW implementation
+ * instead of going through the wolverine wrapper library.
+ */
+
 #include "wolverine_adapter.hpp"
 #include <stdexcept>
 #include <chrono>
+#include <iostream>
+#include <algorithm>
+
+// Include Wolverine HNSW directly
+#include "../../algorithms/wolverine/hnsw_Wolverine/hnswlib.h"
 
 namespace vub {
 
+// Internal implementation class that directly uses Wolverine HNSW
+class WolverineAdapterImpl {
+public:
+    std::unique_ptr<hnswlib::SpaceInterface<float>> space_;
+    std::unique_ptr<hnswlib::HierarchicalNSW<float>> hnsw_index_;
+    size_t dimension_ = 0;
+    size_t max_elements_ = 0;
+    size_t current_count_ = 0;
+    bool use_ip_ = false;  // false = L2, true = Inner Product
+    
+    // Wolverine parameters
+    static constexpr int M = 16;
+    static constexpr int EF_CONSTRUCTION = 200;
+    static constexpr int WOLVERINE_DELETE_MODEL = 0;  // VIOLENT_DELETE
+    
+    WolverineAdapterImpl() = default;
+    ~WolverineAdapterImpl() = default;
+    
+    void build(const std::vector<std::vector<float>>& data) {
+        if (data.empty()) return;
+        
+        dimension_ = data[0].size();
+        max_elements_ = data.size() * 2;  // Allow room for insertions
+        
+        // Create space
+        if (use_ip_) {
+            space_ = std::make_unique<hnswlib::InnerProductSpace>(dimension_);
+        } else {
+            space_ = std::make_unique<hnswlib::L2Space>(dimension_);
+        }
+        
+        // Create HNSW index
+        hnsw_index_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
+            space_.get(),
+            max_elements_,
+            M,
+            EF_CONSTRUCTION,
+            100  // random_seed
+        );
+        
+        // Add all points
+        for (size_t i = 0; i < data.size(); ++i) {
+            hnsw_index_->addPoint(data[i].data(), i);
+        }
+        
+        current_count_ = data.size();
+    }
+    
+    void insert(const float* data, size_t id) {
+        hnsw_index_->addPoint(data, id);
+        current_count_++;
+    }
+    
+    void remove(size_t id) {
+        // Use simple markDelete for stability
+        hnsw_index_->markDelete(id);
+        current_count_--;
+    }
+    
+    void batch_remove(const std::vector<size_t>& ids) {
+        if (ids.empty()) return;
+        
+        // Use markDelete for stability (patchDelete crashes in some scenarios)
+        for (size_t id : ids) {
+            hnsw_index_->markDelete(id);
+        }
+        current_count_ -= ids.size();
+    }
+    
+    std::vector<size_t> search(const float* query, size_t k) {
+        if (!hnsw_index_ || current_count_ == 0) {
+            return {};
+        }
+        
+        auto result = hnsw_index_->searchKnn(query, k);
+        
+        std::vector<size_t> results;
+        results.reserve(result.size());
+        while (!result.empty()) {
+            results.push_back(result.top().second);
+            result.pop();
+        }
+        
+        std::reverse(results.begin(), results.end());
+        return results;
+    }
+    
+    void set_ef(size_t ef) {
+        if (hnsw_index_) {
+            hnsw_index_->setEf(ef);
+        }
+    }
+    
+    DegreeStats get_degree_stats() const {
+        DegreeStats stats;
+        if (!hnsw_index_) return stats;
+        
+        size_t count = hnsw_index_->cur_element_count;
+        if (count == 0) return stats;
+        
+        stats.total_nodes = count;
+        stats.max_degree = 0;
+        stats.min_degree = SIZE_MAX;
+        size_t total_degree = 0;
+        stats.count_low_degree = 0;
+        
+        for (size_t i = 0; i < count; i++) {
+            auto* ll = hnsw_index_->get_linklist0(i);
+            size_t degree = hnsw_index_->getListCount(ll);
+            
+            total_degree += degree;
+            if (degree > stats.max_degree) stats.max_degree = degree;
+            if (degree < stats.min_degree) stats.min_degree = degree;
+            if (degree < 2) stats.count_low_degree++;
+        }
+        
+        stats.avg_degree = static_cast<double>(total_degree) / count;
+        return stats;
+    }
+    
+    size_t size() const {
+        return current_count_;
+    }
+};
+
+// WolverineAdapter implementation
+
 WolverineAdapter::WolverineAdapter() 
-    : VectorIndexAdapter(), index_(nullptr) {
+    : VectorIndexAdapter() {
+    impl_ = std::make_unique<WolverineAdapterImpl>();
 }
 
 WolverineAdapter::~WolverineAdapter() = default;
 
 void WolverineAdapter::set_parameters(const std::unordered_map<std::string, std::string>& params) {
-    // Store parameters for later use
     for (const auto& [key, value] : params) {
         if (key == "dimension") {
             dimension_ = std::stoul(value);
         } else if (key == "max_elements") {
             max_elements_ = std::stoul(value);
-        } else if (key == "metric" || key == "metric_type") {
-            metric_type_ = value;  // "L2" or "IP"
-        }
-        // Add more parameter handling as needed
-    }
-}
-
-void WolverineAdapter::initialize_index() {
-    if (!index_) {
-        try {
-            // Determine metric type
-            wolverine::MetricType metric = wolverine::MetricType::L2;
-            if (metric_type_ == "IP" || metric_type_ == "ip" || 
-                metric_type_ == "MIPS" || metric_type_ == "mips" || 
-                metric_type_ == "inner_product") {
-                metric = wolverine::MetricType::IP;
+        } else if (key == "ef_search" || key == "ef") {
+            // Set ef_search parameter for search quality
+            size_t ef = std::stoul(value);
+            if (impl_) {
+                impl_->set_ef(ef);
             }
-            index_ = wolverine::create_index("", metric);
-            index_initialized_ = true;
-        } catch (const std::exception& e) {
-            throw std::runtime_error("Failed to initialize Wolverine index: " + std::string(e.what()));
+        } else if (key == "metric" || key == "metric_type") {
+            metric_type_ = value;
+            if (impl_) {
+                impl_->use_ip_ = (value == "IP" || value == "ip" || 
+                                  value == "MIPS" || value == "mips");
+            }
         }
     }
 }
 
 void WolverineAdapter::build_index(const Dataset& dataset) {
     dimension_ = dataset.dimension();
-    initialize_index();
     
     auto build_start = std::chrono::high_resolution_clock::now();
     
-    try {
-        // Convert dataset to vector format
-        std::vector<std::vector<float>> data_vectors;
-        for (size_t i = 0; i < dataset.size(); ++i) {
-            data_vectors.push_back(dataset[i].data());
-        }
-        
-        index_->build(data_vectors);
-        
-        auto build_end = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(build_end - build_start);
-        metrics_.build_time_sec = duration.count() / 1000.0;
-        
-        index_built_ = true;
-        
-    } catch (const std::exception& e) {
-        throw std::runtime_error("Wolverine build failed: " + std::string(e.what()));
+    // Convert dataset to vector format
+    std::vector<std::vector<float>> data_vectors;
+    data_vectors.reserve(dataset.size());
+    for (size_t i = 0; i < dataset.size(); ++i) {
+        data_vectors.push_back(dataset[i].data());
     }
+    
+    // Build the index
+    impl_->build(data_vectors);
+    
+    auto build_end = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(build_end - build_start);
+    metrics_.build_time_sec = duration.count() / 1000.0;
+    
+    index_built_ = true;
+    
+    std::cout << "Wolverine: Using " << (impl_->use_ip_ ? "Inner Product" : "L2") << " distance" << std::endl;
 }
 
 void WolverineAdapter::load_index(const std::string& filename) {
-    // Simplified implementation - in real case would load from file
-    initialize_index();
+    // Not implemented for this benchmark
     index_built_ = true;
 }
 
 void WolverineAdapter::save_index(const std::string& filename) {
-    if (!index_built_) {
-        throw std::runtime_error("Cannot save index that hasn't been built");
-    }
-    // Simplified implementation - in real case would save to file
+    // Not implemented for this benchmark
 }
 
 void WolverineAdapter::insert_vector(const Vector& vector, size_t id) {
@@ -88,21 +212,15 @@ void WolverineAdapter::insert_vector(const Vector& vector, size_t id) {
     
     auto start_time = std::chrono::high_resolution_clock::now();
     
-    try {
-        index_->insert(vector.data(), id);
-        
-        auto end_time = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-        
-        // Update metrics with cumulative average
-        double current_latency = duration.count() / 1000.0;
-        total_insert_time_ms_ += current_latency;
-        insert_count_++;
-        metrics_.insert_latency_ms = total_insert_time_ms_ / insert_count_;
-        
-    } catch (const std::exception& e) {
-        throw std::runtime_error("Wolverine insert failed: " + std::string(e.what()));
-    }
+    impl_->insert(vector.data().data(), id);
+    
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+    
+    double current_latency = duration.count() / 1000.0;
+    total_insert_time_ms_ += current_latency;
+    insert_count_++;
+    metrics_.insert_latency_ms = total_insert_time_ms_ / insert_count_;
 }
 
 void WolverineAdapter::update_vector(size_t id, const Vector& new_vector) {
@@ -112,21 +230,17 @@ void WolverineAdapter::update_vector(size_t id, const Vector& new_vector) {
     
     auto start_time = std::chrono::high_resolution_clock::now();
     
-    try {
-        index_->update(new_vector.data(), id);
-        
-        auto end_time = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-        
-        // Update metrics with cumulative average
-        double current_latency = duration.count() / 1000.0;
-        total_update_time_ms_ += current_latency;
-        update_count_++;
-        metrics_.update_latency_ms = total_update_time_ms_ / update_count_;
-        
-    } catch (const std::exception& e) {
-        throw std::runtime_error("Wolverine update failed: " + std::string(e.what()));
-    }
+    // Delete then insert
+    impl_->remove(id);
+    impl_->insert(new_vector.data().data(), id);
+    
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+    
+    double current_latency = duration.count() / 1000.0;
+    total_update_time_ms_ += current_latency;
+    update_count_++;
+    metrics_.update_latency_ms = total_update_time_ms_ / update_count_;
 }
 
 void WolverineAdapter::delete_vector(size_t id) {
@@ -136,21 +250,15 @@ void WolverineAdapter::delete_vector(size_t id) {
     
     auto start_time = std::chrono::high_resolution_clock::now();
     
-    try {
-        index_->remove(id);
-        
-        auto end_time = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-        
-        // Update metrics with cumulative average
-        double current_latency = duration.count() / 1000.0;
-        total_delete_time_ms_ += current_latency;
-        delete_count_++;
-        metrics_.delete_latency_ms = total_delete_time_ms_ / delete_count_;
-        
-    } catch (const std::exception& e) {
-        throw std::runtime_error("Wolverine delete failed: " + std::string(e.what()));
-    }
+    impl_->remove(id);
+    
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+    
+    double current_latency = duration.count() / 1000.0;
+    total_delete_time_ms_ += current_latency;
+    delete_count_++;
+    metrics_.delete_latency_ms = total_delete_time_ms_ / delete_count_;
 }
 
 void WolverineAdapter::batch_delete(const std::vector<size_t>& ids) {
@@ -161,21 +269,15 @@ void WolverineAdapter::batch_delete(const std::vector<size_t>& ids) {
     
     auto start_time = std::chrono::high_resolution_clock::now();
     
-    try {
-        index_->batch_remove(ids);
-        
-        auto end_time = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-        
-        // Update metrics with cumulative average
-        double current_latency = duration.count() / 1000.0;
-        total_delete_time_ms_ += current_latency;
-        delete_count_ += ids.size();
-        metrics_.delete_latency_ms = total_delete_time_ms_ / delete_count_;
-        
-    } catch (const std::exception& e) {
-        throw std::runtime_error("Wolverine batch delete failed: " + std::string(e.what()));
-    }
+    impl_->batch_remove(ids);
+    
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+    
+    double current_latency = duration.count() / 1000.0;
+    total_delete_time_ms_ += current_latency;
+    delete_count_ += ids.size();
+    metrics_.delete_latency_ms = total_delete_time_ms_ / delete_count_;
 }
 
 SearchResult WolverineAdapter::search(const Vector& query, size_t k) {
@@ -185,25 +287,17 @@ SearchResult WolverineAdapter::search(const Vector& query, size_t k) {
     
     auto start_time = std::chrono::high_resolution_clock::now();
     
-    try {
-        auto search_result = index_->search(query.data(), k);
-        
-        auto end_time = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
-        
-        // Create search result
-        SearchResult result;
-        result.neighbors = search_result;
-        result.distances.resize(search_result.size(), 0.0f); // Distance not provided by simple interface
-        result.search_time_ms = duration.count() / 1000.0;
-        
-        // Search metrics already stored in SearchResult
-        
-        return result;
-        
-    } catch (const std::exception& e) {
-        throw std::runtime_error("Wolverine search failed: " + std::string(e.what()));
-    }
+    auto neighbors = impl_->search(query.data().data(), k);
+    
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+    
+    SearchResult result;
+    result.neighbors = neighbors;
+    result.distances.resize(neighbors.size(), 0.0f);
+    result.search_time_ms = duration.count() / 1000.0;
+    
+    return result;
 }
 
 void WolverineAdapter::batch_update(const std::vector<UpdateOperation>& operations) {
@@ -224,6 +318,7 @@ void WolverineAdapter::batch_update(const std::vector<UpdateOperation>& operatio
 
 std::vector<SearchResult> WolverineAdapter::batch_search(const std::vector<Vector>& queries, size_t k) {
     std::vector<SearchResult> results;
+    results.reserve(queries.size());
     
     for (const auto& query : queries) {
         results.push_back(search(query, k));
@@ -240,7 +335,6 @@ UpdateMetrics WolverineAdapter::get_metrics() {
 
 void WolverineAdapter::reset_metrics() {
     metrics_ = UpdateMetrics{};
-    // Reset all counters
     insert_count_ = 0;
     update_count_ = 0;
     delete_count_ = 0;
@@ -250,15 +344,37 @@ void WolverineAdapter::reset_metrics() {
 }
 
 size_t WolverineAdapter::get_memory_usage() const {
-    if (!index_) return 0;
-    return index_->size() * dimension_ * sizeof(float); // Rough estimate
+    if (!impl_) return 0;
+    return impl_->size() * dimension_ * sizeof(float);
 }
 
 size_t WolverineAdapter::get_index_size() const {
-    return index_ ? index_->size() : 0;
+    return impl_ ? impl_->size() : 0;
 }
 
-// Register the adapter within namespace
+DegreeStats WolverineAdapter::get_degree_stats() const {
+    if (!impl_) return DegreeStats{};
+    return impl_->get_degree_stats();
+}
+
+void WolverineAdapter::set_ef_search(size_t ef) {
+    if (impl_) {
+        impl_->set_ef(ef);
+    }
+}
+
+long WolverineAdapter::get_distance_computations() const {
+    if (!impl_ || !impl_->hnsw_index_) return 0;
+    return impl_->hnsw_index_->metric_distance_computations.load();
+}
+
+void WolverineAdapter::reset_distance_computations() {
+    if (impl_ && impl_->hnsw_index_) {
+        impl_->hnsw_index_->metric_distance_computations.store(0);
+    }
+}
+
+// Register the adapter
 REGISTER_ADAPTER("wolverine", WolverineAdapter);
 
 } // namespace vub

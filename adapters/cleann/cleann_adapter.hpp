@@ -49,6 +49,10 @@ public:
     bool supports_delete() const override { return true; }
     bool supports_batch_operations() const override { return false; }
     
+    // Distance computation tracking
+    long get_distance_computations() const;
+    void reset_distance_computations();
+    
 private:
     // CleANN specific members
     std::unique_ptr<diskann::Index<float, uint32_t>> index_;

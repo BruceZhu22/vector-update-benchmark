@@ -253,6 +253,9 @@ void DiskANNAdapter::delete_vector(size_t id) {
 }
 
 void DiskANNAdapter::batch_update(const std::vector<UpdateOperation>& operations) {
+    // Collect delete IDs for batch consolidation
+    std::vector<size_t> delete_ids;
+    
     for (const auto& op : operations) {
         switch (op.type) {
             case UpdateType::INSERT:
@@ -262,9 +265,93 @@ void DiskANNAdapter::batch_update(const std::vector<UpdateOperation>& operations
                 update_vector(op.vector_id, op.new_vector);
                 break;
             case UpdateType::DELETE:
-                delete_vector(op.vector_id);
+                // Just mark as deleted, we'll consolidate at the end
+                if (index_) {
+                    index_->lazy_delete(static_cast<uint32_t>(op.vector_id));
+                    delete_ids.push_back(op.vector_id);
+                }
                 break;
         }
+    }
+    
+    // =====================================================================
+    // CRITICAL: Call consolidate_deletes to repair graph after deletions
+    // Without this, deleted nodes remain in the graph and recall drops!
+    // =====================================================================
+    if (!delete_ids.empty() && index_) {
+        try {
+            // Create parameters for consolidation
+            diskann::IndexWriteParametersBuilder wp_builder(
+                static_cast<uint32_t>(search_L_),    // search_list_size (L)
+                static_cast<uint32_t>(search_L_),    // insert_list_size
+                static_cast<uint32_t>(build_R_),     // max_degree (R)
+                10, 30, 60, 80,  // bridge parameters (not used for consolidate)
+                0.1f,  // bridge_prob
+                static_cast<uint32_t>(build_R_ * 0.75)  // cleaning_threshold
+            );
+            wp_builder.with_alpha(alpha_)
+                     .with_saturate_graph(false)
+                     .with_max_occlusion_size(500)
+                     .with_num_threads(4);
+            auto wp = wp_builder.build();
+            
+            // Consolidate deletes - this repairs the graph by reconnecting neighbors
+            auto report = index_->consolidate_deletes(wp);
+            if (report._status != diskann::consolidation_report::status_code::SUCCESS) {
+                std::cerr << "Warning: consolidate_deletes returned non-success status" << std::endl;
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "Warning: consolidate_deletes failed: " << e.what() << std::endl;
+        }
+    }
+}
+
+void DiskANNAdapter::batch_delete(const std::vector<size_t>& ids) {
+    if (!index_) {
+        throw std::runtime_error("Index not initialized");
+    }
+    
+    auto start_time = std::chrono::high_resolution_clock::now();
+    
+    try {
+        // First, mark all vectors as deleted
+        for (size_t id : ids) {
+            index_->lazy_delete(static_cast<uint32_t>(id));
+        }
+        
+        // =====================================================================
+        // CRITICAL: Call consolidate_deletes to repair graph after deletions
+        // Without this, deleted nodes remain in the graph and recall drops!
+        // =====================================================================
+        // Create parameters for consolidation
+        diskann::IndexWriteParametersBuilder wp_builder(
+            static_cast<uint32_t>(search_L_),    // search_list_size (L)
+            static_cast<uint32_t>(search_L_),    // insert_list_size
+            static_cast<uint32_t>(build_R_),     // max_degree (R)
+            10, 30, 60, 80,  // bridge parameters (not used for consolidate)
+            0.1f,  // bridge_prob
+            static_cast<uint32_t>(build_R_ * 0.75)  // cleaning_threshold
+        );
+        wp_builder.with_alpha(alpha_)
+                 .with_saturate_graph(false)
+                 .with_max_occlusion_size(500)
+                 .with_num_threads(4);
+        auto wp = wp_builder.build();
+        
+        // Consolidate deletes - this repairs the graph by reconnecting neighbors
+        auto report = index_->consolidate_deletes(wp);
+        if (report._status != diskann::consolidation_report::status_code::SUCCESS) {
+            std::cerr << "Warning: consolidate_deletes returned non-success status" << std::endl;
+        }
+        
+        auto end_time = std::chrono::high_resolution_clock::now();
+        auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
+        double operation_time_ms = duration.count() / 1000.0;
+        
+        update_metrics_after_operation(operation_time_ms, UpdateType::DELETE);
+        
+    } catch (const std::exception& e) {
+        throw std::runtime_error("Batch delete operation failed: " + std::string(e.what()));
     }
 }
 

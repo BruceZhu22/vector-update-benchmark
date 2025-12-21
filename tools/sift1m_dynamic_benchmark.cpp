@@ -15,7 +15,10 @@
 
 // Include our adapter interfaces
 #include "../include/vector_index_adapter.hpp"
+// Conditionally include CleANN if available
+#ifdef BUILD_CLEANN
 #include "../adapters/cleann/cleann_adapter.hpp"
+#endif
 // NOTE: DiskANN adapter header not included to avoid symbol conflicts with CleANN
 // The "diskann" algorithm name uses CleANN implementation (which is based on DiskANN)
 // #include "../adapters/diskann/diskann_adapter.hpp"

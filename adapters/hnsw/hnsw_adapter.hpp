@@ -42,6 +42,16 @@ public:
     
     size_t get_memory_usage() const override;
     size_t get_index_size() const override;
+    
+    // Degree statistics
+    DegreeStats get_degree_stats() const override;
+    
+    // Recall tuning
+    void set_ef_search(size_t ef) override;
+    
+    // Distance computation tracking
+    long get_distance_computations() const;
+    void reset_distance_computations();
 
 private:
     // HNSW specific members

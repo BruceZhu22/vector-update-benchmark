@@ -128,6 +128,12 @@ void CleANNAdapter::build_index(const Dataset& dataset) {
         max_points_ = dataset_size * 2;
         L_ = 100;
         max_degree_ = 64;
+    } else {
+        // Large dataset: ensure we have space for updates (at least 50% extra)
+        if (max_points_ <= dataset_size) {
+            max_points_ = static_cast<size_t>(dataset_size * 1.5);
+        }
+        std::cout << "CleANN: Using max_points=" << max_points_ << " for " << dataset_size << " vectors\n";
     }
     
     initialize_index();
@@ -457,6 +463,17 @@ void CleANNAdapter::update_metrics_after_operation(double operation_time_ms, Upd
 
 std::vector<float> CleANNAdapter::vector_to_cleann_format(const Vector& vec) {
     return vec.data(); // Direct copy
+}
+
+long CleANNAdapter::get_distance_computations() const {
+    if (!index_) return 0;
+    return index_->metric_distance_computations.load();
+}
+
+void CleANNAdapter::reset_distance_computations() {
+    if (index_) {
+        index_->metric_distance_computations.store(0);
+    }
 }
 
 // Register the adapter

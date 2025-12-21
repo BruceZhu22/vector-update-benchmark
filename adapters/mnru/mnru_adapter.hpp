@@ -62,11 +62,21 @@ public:
     size_t get_memory_usage() const override;
     size_t get_index_size() const override;
     
+    // Degree statistics
+    DegreeStats get_degree_stats() const override;
+    
+    // Recall tuning
+    void set_ef_search(size_t ef) override;
+    
     // Capability flags
     bool supports_insert() const override { return true; }
     bool supports_update() const override { return true; }
     bool supports_delete() const override { return true; }
     bool supports_batch_operations() const override { return true; }
+    
+    // Distance computation tracking
+    long get_distance_computations() const;
+    void reset_distance_computations();
 
 private:
     // HNSW index using MN-RU method7 implementation

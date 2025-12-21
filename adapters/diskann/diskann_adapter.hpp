@@ -32,6 +32,9 @@ public:
     void delete_vector(size_t id) override;
     void batch_update(const std::vector<UpdateOperation>& operations) override;
     
+    // Batch delete with consolidation
+    void batch_delete(const std::vector<size_t>& ids);
+    
     // Search operations
     SearchResult search(const Vector& query, size_t k) override;
     std::vector<SearchResult> batch_search(const std::vector<Vector>& queries, size_t k) override;

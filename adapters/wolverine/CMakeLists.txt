@@ -4,7 +4,7 @@
 set(WOLVERINE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../algorithms/wolverine)
 
 # Include Wolverine headers
-include_directories(${WOLVERINE_ROOT}/include)
+include_directories(${WOLVERINE_ROOT}/hnsw_Wolverine)
 
 # Create Wolverine adapter library
 add_library(wolverine_adapter STATIC
@@ -14,7 +14,7 @@ add_library(wolverine_adapter STATIC
 target_include_directories(wolverine_adapter PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/include
-    ${WOLVERINE_ROOT}/include
+    ${WOLVERINE_ROOT}/hnsw_Wolverine
 )
 
 target_compile_definitions(wolverine_adapter PRIVATE
@@ -25,7 +25,6 @@ target_compile_definitions(wolverine_adapter PRIVATE
 find_package(OpenMP REQUIRED)
 target_link_libraries(wolverine_adapter PUBLIC 
     OpenMP::OpenMP_CXX
-    wolverine_algorithm
 )
 
 # Set compile options

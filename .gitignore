@@ -69,3 +69,21 @@ results/diskann_native_test/
 results/diskann_ood_native_test/*.bin
 results/diskann_ood_native_test/*_R64_*
 results/diskann_ood_native_test/*_gt*
+# Exclude txt, log, bin and data files in root directory
+*.txt
+*.bin
+*.data
+*.png
+diskann_native_*
+
+# Results directory
+results/
+
+# Datasets directory
+datasets/
+
+# Embedded git repositories
+algorithms/CleANN/
+algorithms/PipeANN/
+algorithms/hnsw/
+algorithms/hnswlib/

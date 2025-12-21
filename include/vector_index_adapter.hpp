@@ -6,6 +6,8 @@
 #include <chrono>
 #include <unordered_map>
 #include <functional>
+#include <iostream>
+#include <iomanip>
 
 namespace vub {
 
@@ -96,6 +98,24 @@ struct SearchResult {
     SearchResult() = default;
     SearchResult(const std::vector<size_t>& ids, const std::vector<float>& dists)
         : neighbors(ids), distances(dists) {}
+};
+
+/**
+ * @brief Index degree statistics
+ */
+struct DegreeStats {
+    size_t max_degree = 0;
+    double avg_degree = 0.0;
+    size_t min_degree = 0;
+    size_t count_low_degree = 0;  // count of nodes with degree < 2
+    size_t total_nodes = 0;
+    
+    void print() const {
+        std::cout << "Index degree: max:" << max_degree 
+                  << "  avg:" << std::fixed << std::setprecision(2) << avg_degree 
+                  << "  min:" << min_degree 
+                  << "  count(deg<2):" << count_low_degree << std::endl;
+    }
 };
 
 /**
@@ -217,6 +237,21 @@ public:
      * @brief Get index size in bytes
      */
     virtual size_t get_index_size() const = 0;
+    
+    /**
+     * @brief Get degree statistics for graph-based indices
+     */
+    virtual DegreeStats get_degree_stats() const { 
+        return DegreeStats{}; // Default: empty stats for non-graph indices
+    }
+    
+    /**
+     * @brief Set ef_search parameter for recall tuning
+     */
+    virtual void set_ef_search(size_t ef) {
+        // Default: do nothing, only graph-based indices need this
+        (void)ef;
+    }
     
 protected:
     // Helper methods for timing operations
