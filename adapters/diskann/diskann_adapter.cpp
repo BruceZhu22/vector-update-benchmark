@@ -158,10 +158,7 @@ void DiskANNAdapter::load_index(const std::string& filename) {
     try {
         if (index_) {
             // DiskANN load requires num_threads and search_l parameters
-            uint32_t threads = 1;
-#ifdef _OPENMP
-            threads = omp_get_max_threads();
-#endif
+            uint32_t threads = 96;  // Fixed to 96 threads
             index_->load(filename.c_str(), threads, static_cast<uint32_t>(search_L_));
         } else {
             throw std::runtime_error("Index not initialized");

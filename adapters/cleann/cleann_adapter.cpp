@@ -69,7 +69,7 @@ void CleANNAdapter::initialize_index() {
             wp_builder.with_alpha(1.2f)        // Match DiskANN alpha
                      .with_saturate_graph(false)
                      .with_max_occlusion_size(500)
-                     .with_num_threads(4)
+                     .with_num_threads(96)
                      .with_filter_list_size(0);
             
             auto wp = wp_builder.build();
@@ -77,7 +77,7 @@ void CleANNAdapter::initialize_index() {
         
         auto search_params = std::make_shared<diskann::IndexSearchParams>(
             static_cast<uint32_t>(L_),    // initial_search_list_size
-            4                              // num_search_threads
+            96                             // num_search_threads
         );
         
         // Determine metric type
@@ -169,7 +169,7 @@ void CleANNAdapter::build_index(const Dataset& dataset) {
 void CleANNAdapter::load_index(const std::string& filename) {
     try {
         if (index_) {
-            index_->load(filename.c_str(), 4, L_);  // num_threads=4, search_l=L_
+            index_->load(filename.c_str(), 96, L_);  // num_threads=96, search_l=L_
         } else {
             throw std::runtime_error("Index not initialized");
         }
@@ -302,7 +302,7 @@ void CleANNAdapter::batch_delete(const std::vector<size_t>& ids) {
         wp_builder.with_alpha(1.2f)
                  .with_saturate_graph(false)
                  .with_max_occlusion_size(500)
-                 .with_num_threads(4);
+                 .with_num_threads(96);
         auto wp = wp_builder.build();
         
         // Consolidate deletes - this repairs the graph by reconnecting neighbors

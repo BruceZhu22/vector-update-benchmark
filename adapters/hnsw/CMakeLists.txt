@@ -1,5 +1,8 @@
 # HNSW Adapter CMakeLists.txt
 
+# Find OpenMP
+find_package(OpenMP REQUIRED)
+
 # Create HNSW adapter library
 add_library(hnsw_adapter
     hnsw_adapter.cpp
@@ -14,9 +17,10 @@ target_include_directories(hnsw_adapter PUBLIC
     ${PROJECT_SOURCE_DIR}/algorithms/hnswlib
 )
 
-# Link with framework core
+# Link with framework core and OpenMP
 target_link_libraries(hnsw_adapter
     framework_core
+    OpenMP::OpenMP_CXX
 )
 
 # Set C++ standard

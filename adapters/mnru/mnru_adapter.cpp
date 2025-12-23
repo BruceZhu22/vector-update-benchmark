@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <chrono>
 #include <algorithm>
+#include <omp.h>
 
 // Include the MN-RU hnswlib_method7 directly (no namespace wrapping)
 // This works because mnru_adapter.cpp is compiled as a separate translation unit
@@ -102,8 +103,15 @@ void MNRUAdapter::build_index(const Dataset& dataset) {
     // Set search ef parameter
     MNRU_INDEX()->setEf(ef_search_);
     
-    // Insert all vectors
-    for (size_t i = 0; i < dataset_size; ++i) {
+    // Insert all vectors (multi-threaded)
+    // First vector must be added single-threaded to initialize
+    if (dataset_size > 0) {
+        MNRU_INDEX()->addPoint(dataset[0].raw_data(), 0);
+    }
+    
+    // Add remaining vectors in parallel
+    #pragma omp parallel for schedule(dynamic) num_threads(96)
+    for (size_t i = 1; i < dataset_size; ++i) {
         const auto& vec = dataset[i];
         MNRU_INDEX()->addPoint(vec.raw_data(), i);
     }

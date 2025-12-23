@@ -373,7 +373,7 @@ void reset_distance_computations(VectorIndexAdapter* adapter) {
 // ============================================================================
 
 // Global configuration for number of threads
-static size_t g_num_threads = std::thread::hardware_concurrency();
+static size_t g_num_threads = 96;  // Fixed to 96 threads
 
 void set_benchmark_threads(size_t num_threads) {
     g_num_threads = num_threads > 0 ? num_threads : std::thread::hardware_concurrency();
@@ -446,7 +446,7 @@ std::vector<std::vector<uint32_t>> compute_gt_bruteforce(
     
     std::vector<std::vector<uint32_t>> gt(queries.size());
     
-    #pragma omp parallel for
+    #pragma omp parallel for num_threads(96)
     for (size_t q = 0; q < queries.size(); ++q) {
         // Compute distances to all active vectors
         std::vector<std::pair<float, uint32_t>> distances;
@@ -510,7 +510,7 @@ BenchmarkResults run_laion_i2i_benchmark(
     }
     
     // Set build parameters for CleANN/DiskANN
-    // For I2I (in-distribution), use R=12, L=35 to get ~92-93% recall (matching other algorithms)
+    // For I2I (in-distribution), use R=64, L=200 to get 95%+ recall (same as T2I for fair comparison)
     bool is_cleann_diskann = (algorithm_name == "cleann" || algorithm_name == "diskann" || 
         algorithm_name == "CleANN" || algorithm_name == "DiskANN" ||
         algorithm_name.find("CleANN") != std::string::npos ||
@@ -518,12 +518,12 @@ BenchmarkResults run_laion_i2i_benchmark(
     
     if (is_cleann_diskann) {
         std::unordered_map<std::string, std::string> build_params;
-        // R=12, L=35 gives ~93% recall in I2I scenario (matching other algorithms)
-        build_params["max_degree"] = "12";
-        build_params["L"] = "35";
-        build_params["R"] = "12";
+        // R=64, L=200 for 95%+ recall (same as T2I for fair comparison)
+        build_params["max_degree"] = "64";
+        build_params["L"] = "200";
+        build_params["R"] = "64";
         adapter->set_parameters(build_params);
-        std::cout << "✓ Set build params for CleANN/DiskANN (R=12, L=35) for ~92% recall\n";
+        std::cout << "✓ Set build params for CleANN/DiskANN (R=64, L=200) for 95%+ recall\n";
     }
     
     std::cout << "✓ Adapter: " << adapter->get_algorithm_name() 
@@ -903,8 +903,8 @@ BenchmarkResults run_laion_benchmark(
         if (avg_delete_dist >= 0) std::cout << ", " << std::setprecision(0) << avg_delete_dist << " dist/del";
         std::cout << ")\n";
         
-        // Insert phase
-        std::cout << "Inserting " << insert_size << " vectors... ";
+        // Insert phase (multi-threaded)
+        std::cout << "Inserting " << insert_size << " vectors (" << g_num_threads << " threads)... " << std::flush;
         
         // Reset distance computations before insert
         reset_distance_computations(adapter.get());
@@ -912,11 +912,13 @@ BenchmarkResults run_laion_benchmark(
         
         auto insert_start = std::chrono::high_resolution_clock::now();
         
+        // Use multi-threaded insert
+        parallel_insert(adapter.get(), base_vectors, next_new_id, insert_size);
+        
+        // Update active_ids (single-threaded since set is not thread-safe)
         for (size_t i = 0; i < insert_size; ++i) {
             size_t vector_idx = next_new_id + i;
             if (vector_idx < base_vectors.size()) {
-                Vector new_vector(base_vectors[vector_idx]);
-                adapter->insert_vector(new_vector, vector_idx);
                 active_ids.insert(vector_idx);
             }
         }

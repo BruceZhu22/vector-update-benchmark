@@ -1,4 +1,5 @@
 #include "hnsw_adapter.hpp"
+#include <omp.h>
 
 namespace vub {
 
@@ -53,10 +54,23 @@ void HNSWAdapter::build_index(const Dataset& dataset) {
     index_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
         space_.get(), max_elements_, M_, ef_construction_);
     
-    // Add vectors to index
-    for (size_t i = 0; i < dataset_size; ++i) {
+    // Add vectors to index (multi-threaded)
+    // First vector must be added single-threaded to initialize
+    if (dataset_size > 0) {
+        index_->addPoint(dataset[0].raw_data(), 0);
+        id_to_internal_[0] = 0;
+        internal_to_id_[0] = 0;
+    }
+    
+    // Add remaining vectors in parallel
+    #pragma omp parallel for schedule(dynamic) num_threads(96)
+    for (size_t i = 1; i < dataset_size; ++i) {
         const auto& vector = dataset[i];
         index_->addPoint(vector.raw_data(), i);
+    }
+    
+    // Update mappings (single-threaded)
+    for (size_t i = 1; i < dataset_size; ++i) {
         id_to_internal_[i] = i;
         internal_to_id_[i] = i;
     }

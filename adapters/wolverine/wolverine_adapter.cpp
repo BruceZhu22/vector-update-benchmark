@@ -10,6 +10,7 @@
 #include <chrono>
 #include <iostream>
 #include <algorithm>
+#include <omp.h>
 
 // Include Wolverine HNSW directly
 #include "../../algorithms/wolverine/hnsw_Wolverine/hnswlib.h"
@@ -56,8 +57,14 @@ public:
             100  // random_seed
         );
         
-        // Add all points
-        for (size_t i = 0; i < data.size(); ++i) {
+        // Add first point (must be single-threaded to initialize)
+        if (data.size() > 0) {
+            hnsw_index_->addPoint(data[0].data(), 0);
+        }
+        
+        // Add remaining points in parallel
+        #pragma omp parallel for schedule(dynamic) num_threads(96)
+        for (size_t i = 1; i < data.size(); ++i) {
             hnsw_index_->addPoint(data[i].data(), i);
         }
         
