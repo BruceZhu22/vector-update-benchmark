@@ -26,11 +26,23 @@
 
 // Include our adapter interfaces
 #include "../include/vector_index_adapter.hpp"
-// Note: We use the base class interface and dynamic_cast at runtime
-// to avoid complex header dependencies
 #include "../adapters/hnsw/hnsw_adapter.hpp"
 #include "../adapters/wolverine/wolverine_adapter.hpp"
 #include "../adapters/mnru/mnru_adapter.hpp"
+
+// DiskANN-based adapters are mutually exclusive - include based on build configuration
+#ifdef BUILD_GREATOR
+#include "../adapters/greator/greator_adapter.hpp"
+#endif
+#ifdef BUILD_IPDISKANN
+#include "../adapters/ipdiskann/ipdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_LMDISKANN
+#include "../adapters/lmdiskann/lmdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_CLEANN
+#include "../adapters/cleann/cleann_adapter.hpp"
+#endif
 
 using namespace vub;
 
@@ -262,20 +274,6 @@ double evaluate_recall_dynamic(
                 expected_ids.insert(dynamic_ground_truth[i][j]);
             }
             
-            if (i < 3 && evaluated_queries < 3) {
-                std::cout << "  Query " << i << ": Retrieved [";
-                int count = 0;
-                for (size_t id : result.neighbors) {
-                    if (count++ < 5) std::cout << id << " ";
-                }
-                std::cout << "...], Expected [";
-                count = 0;
-                for (size_t id : expected_ids) {
-                    if (count++ < 5) std::cout << id << " ";
-                }
-                std::cout << "...]\n";
-            }
-            
             int hits = 0;
             for (size_t gt_id : expected_ids) {
                 if (retrieved_ids.count(gt_id)) {
@@ -295,6 +293,122 @@ double evaluate_recall_dynamic(
     return evaluated_queries > 0 ? total_recall / evaluated_queries : 0.0;
 }
 
+// Measure recall and QPS at a given ef_search value (multi-threaded)
+std::pair<double, double> measure_recall_qps(
+    VectorIndexAdapter* adapter,
+    const std::vector<std::vector<float>>& queries,
+    const std::vector<std::vector<size_t>>& ground_truth,
+    size_t k,
+    int ef_search,
+    size_t num_threads = 32) {
+    
+    // Set ef_search parameter
+    std::unordered_map<std::string, std::string> params;
+    params["ef_search"] = std::to_string(ef_search);
+    params["L_search"] = std::to_string(ef_search);
+    adapter->set_parameters(params);
+    
+    size_t num_queries = std::min(queries.size(), ground_truth.size());
+    std::vector<double> recall_per_query(num_queries, 0.0);
+    std::vector<int> valid_query(num_queries, 0);
+    
+    // Multi-threaded search and recall measurement
+    auto start = std::chrono::high_resolution_clock::now();
+    
+    #pragma omp parallel for num_threads(num_threads) schedule(dynamic, 10)
+    for (size_t i = 0; i < num_queries; ++i) {
+        try {
+            Vector query_vector(queries[i]);
+            auto result = adapter->search(query_vector, k);
+            
+            if (result.neighbors.empty()) continue;
+            
+            std::set<size_t> retrieved(result.neighbors.begin(), result.neighbors.end());
+            std::set<size_t> expected;
+            for (size_t j = 0; j < std::min(k, ground_truth[i].size()); ++j) {
+                expected.insert(ground_truth[i][j]);
+            }
+            
+            int hits = 0;
+            for (size_t gt_id : expected) {
+                if (retrieved.count(gt_id)) hits++;
+            }
+            
+            recall_per_query[i] = static_cast<double>(hits) / std::min(k, expected.size());
+            valid_query[i] = 1;
+        } catch (...) { }
+    }
+    
+    auto end = std::chrono::high_resolution_clock::now();
+    double time_ms = std::chrono::duration<double, std::milli>(end - start).count();
+    
+    // Aggregate results
+    double total_recall = 0.0;
+    int evaluated = 0;
+    for (size_t i = 0; i < num_queries; ++i) {
+        if (valid_query[i]) {
+            total_recall += recall_per_query[i];
+            evaluated++;
+        }
+    }
+    
+    double qps = (evaluated * 1000.0) / time_ms;
+    double recall = evaluated > 0 ? total_recall / evaluated : 0.0;
+    
+    return {recall, qps};
+}
+
+// Tune ef_search to achieve target recall using binary search
+int tune_ef_for_recall(
+    VectorIndexAdapter* adapter,
+    const std::vector<std::vector<float>>& queries,
+    const std::vector<std::vector<size_t>>& ground_truth,
+    size_t k,
+    double target_recall,
+    double& achieved_recall,
+    double& achieved_qps,
+    size_t num_threads = 32) {
+    
+    int ef_low = 10;
+    int ef_high = 500;
+    int best_ef = ef_low;
+    double best_recall = 0.0;
+    double best_qps = 0.0;
+    
+    // First, check if we can even reach target recall with ef_high
+    auto [high_recall, high_qps] = measure_recall_qps(adapter, queries, ground_truth, k, ef_high, num_threads);
+    if (high_recall < target_recall) {
+        // Can't reach target, use maximum ef
+        achieved_recall = high_recall;
+        achieved_qps = high_qps;
+        return ef_high;
+    }
+    
+    // Binary search for optimal ef_search
+    while (ef_low <= ef_high) {
+        int ef_mid = (ef_low + ef_high) / 2;
+        auto [recall, qps] = measure_recall_qps(adapter, queries, ground_truth, k, ef_mid, num_threads);
+        
+        if (recall >= target_recall) {
+            // This ef works, try to find a smaller one
+            best_ef = ef_mid;
+            best_recall = recall;
+            best_qps = qps;
+            ef_high = ef_mid - 1;
+        } else {
+            // Need higher ef
+            ef_low = ef_mid + 1;
+        }
+    }
+    
+    // Final verification and fine-tuning
+    auto [final_recall, final_qps] = measure_recall_qps(adapter, queries, ground_truth, k, best_ef, num_threads);
+    achieved_recall = final_recall;
+    achieved_qps = final_qps;
+    
+    return best_ef;
+}
+
 BenchmarkResults run_gist_benchmark(
     const std::string& algorithm_name,
     const std::string& dataset_path,
@@ -303,7 +417,9 @@ BenchmarkResults run_gist_benchmark(
     size_t insert_size,
     size_t k,
     size_t num_queries,
-    size_t num_cycles) {
+    size_t num_cycles,
+    double target_recall = 0.95,
+    size_t num_threads = 32) {  // Number of parallel search threads
     
     BenchmarkResults results;
     results.algorithm_name = algorithm_name;
@@ -351,6 +467,17 @@ BenchmarkResults run_gist_benchmark(
         }
     }
     
+    // Set DiskANN-specific parameters: R=64, L=100
+    std::unordered_map<std::string, std::string> params;
+    params["R"] = "64";
+    params["L"] = "100";
+    params["max_degree"] = "64";
+    params["alpha"] = "1.2";
+    params["num_threads"] = "32";
+    params["max_elements"] = std::to_string(initial_size + num_cycles * insert_size + 100000);
+    adapter->set_parameters(params);
+    std::cout << "✓ Set parameters: R=64, L=100, alpha=1.2\n";
+    
     auto build_start = std::chrono::high_resolution_clock::now();
     adapter->build_index(initial_dataset);
     auto build_end = std::chrono::high_resolution_clock::now();
@@ -370,11 +497,17 @@ BenchmarkResults run_gist_benchmark(
                   << "  count(deg<2):" << initial_degree_stats.count_low_degree << "\n";
     }
     
-    // Evaluate initial index
-    std::cout << "\n🔍 Evaluating initial index quality...\n";
-    auto initial_gt = compute_dynamic_ground_truth(query_vectors, active_vectors, k, num_queries);
-    double initial_recall = evaluate_recall_dynamic(adapter.get(), query_vectors, initial_gt, k);
-    std::cout << "✓ Initial Recall@" << k << ": " << std::fixed << std::setprecision(3) << initial_recall << "\n";
+    // Evaluate initial index quality and tune ef_search for target recall
+    std::cout << "\n🎯 Tuning ef_search for target recall " << std::fixed << std::setprecision(2) << target_recall << "...\n";
+    auto initial_dynamic_gt = compute_dynamic_ground_truth(query_vectors, active_vectors, k, num_queries);
+    
+    double initial_recall, initial_qps;
+    int tuned_ef = tune_ef_for_recall(adapter.get(), query_vectors, initial_dynamic_gt, k, 
+                                       target_recall, initial_recall, initial_qps, num_threads);
+    
+    std::cout << "\n✓ Initial: ef_search=" << tuned_ef 
+              << ", recall=" << std::fixed << std::setprecision(3) << initial_recall 
+              << ", QPS=" << std::setprecision(0) << initial_qps << " (" << num_threads << " threads)\n";
     
     // Dynamic operations
     std::cout << "\n🔄 Starting dynamic operations (" << num_cycles << " cycles)...\n";
@@ -418,7 +551,42 @@ BenchmarkResults run_gist_benchmark(
                 batch_deleted = true;
             }
         }
-        // For CleANN/DiskANN, use individual delete (batch_delete triggers consolidation)
+#ifdef BUILD_GREATOR
+        else if (algo_name == "Greator" || algo_name.find("Greator") != std::string::npos) {
+            auto* greator_adapter = dynamic_cast<vub::GreatorAdapter*>(adapter.get());
+            if (greator_adapter) {
+                greator_adapter->batch_delete(ids_to_delete);
+                batch_deleted = true;
+            }
+        }
+#endif
+#ifdef BUILD_IPDISKANN
+        else if (algo_name == "IP-DiskANN" || algo_name.find("IP-DiskANN") != std::string::npos) {
+            auto* ipdiskann_adapter = dynamic_cast<vub::IPDiskANNAdapter*>(adapter.get());
+            if (ipdiskann_adapter) {
+                ipdiskann_adapter->batch_delete(ids_to_delete);
+                batch_deleted = true;
+            }
+        }
+#endif
+#ifdef BUILD_LMDISKANN
+        else if (algo_name == "LM-DiskANN" || algo_name.find("LM-DiskANN") != std::string::npos) {
+            auto* lmdiskann_adapter = dynamic_cast<vub::LMDiskANNAdapter*>(adapter.get());
+            if (lmdiskann_adapter) {
+                lmdiskann_adapter->batch_delete(ids_to_delete);
+                batch_deleted = true;
+            }
+        }
+#endif
+#ifdef BUILD_CLEANN
+        else if (algo_name == "CleANN" || algo_name == "DiskANN") {
+            auto* cleann_adapter = dynamic_cast<vub::CleANNAdapter*>(adapter.get());
+            if (cleann_adapter) {
+                cleann_adapter->batch_delete(ids_to_delete);
+                batch_deleted = true;
+            }
+        }
+#endif
         
         if (!batch_deleted) {
             for (size_t id : ids_to_delete) {
@@ -518,6 +686,8 @@ int main(int argc, char* argv[]) {
         size_t k = 10;
         size_t num_queries = 1000;
         size_t num_cycles = 5;
+        double target_recall = 0.95;  // Default target recall
+        size_t num_threads = 32;      // Default number of threads for parallel search
         
         for (int i = 1; i < argc; i++) {
             std::string arg = argv[i];
@@ -537,6 +707,10 @@ int main(int argc, char* argv[]) {
                 num_queries = std::stoull(argv[++i]);
             } else if (arg == "--num-cycles" && i + 1 < argc) {
                 num_cycles = std::stoull(argv[++i]);
+            } else if (arg == "--target-recall" && i + 1 < argc) {
+                target_recall = std::stod(argv[++i]);
+            } else if (arg == "--num-threads" && i + 1 < argc) {
+                num_threads = std::stoull(argv[++i]);
             } else if (arg == "--help" || arg == "-h") {
                 std::cout << "GIST Dynamic Benchmark\n";
                 std::cout << "Usage: " << argv[0] << " [options]\n";
@@ -547,6 +721,8 @@ int main(int argc, char* argv[]) {
                 std::cout << "  --delete-size <n>      Vectors to delete per cycle (default: 10000)\n";
                 std::cout << "  --insert-size <n>      Vectors to insert per cycle (default: 10000)\n";
                 std::cout << "  --num-cycles <n>       Number of update cycles (default: 5)\n";
+                std::cout << "  --target-recall <r>    Target recall (default: 0.95)\n";
+                std::cout << "  --num-threads <n>      Number of parallel search threads (default: 32)\n";
                 std::cout << "  --num-queries <n>      Number of queries (default: 1000)\n";
                 std::cout << "  --k <n>                k for recall@k (default: 10)\n";
                 return 0;
@@ -564,6 +740,9 @@ int main(int argc, char* argv[]) {
         std::cout << "  Number of cycles: " << num_cycles << "\n";
         std::cout << "  Number of queries: " << num_queries << "\n";
         std::cout << "  k: " << k << "\n";
+        std::cout << "  Target recall: " << std::fixed << std::setprecision(2) << target_recall << "\n";
+        std::cout << "  Search threads: " << num_threads << "\n";
+        std::cout << "  DiskANN params: R=64, L=100, alpha=1.2\n";
         std::cout << "============================================\n";
         
         print_algorithm_info();
@@ -592,7 +771,7 @@ int main(int argc, char* argv[]) {
                 
                 auto results = run_gist_benchmark(algo, dataset_path, initial_size, 
                                                    delete_size, insert_size, k, 
-                                                   num_queries, num_cycles);
+                                                   num_queries, num_cycles, target_recall, num_threads);
                 results.print_summary();
                 all_results.push_back(results);
                 

@@ -3,8 +3,23 @@
 #include "config_manager.hpp"
 #include "../adapters/wolverine/wolverine_adapter.hpp"
 #include "../adapters/mnru/mnru_adapter.hpp"
-#include "../adapters/cleann/cleann_adapter.hpp" 
 #include "../adapters/hnsw/hnsw_adapter.hpp"
+
+// DiskANN-based adapters are mutually exclusive - include based on build configuration
+// These BUILD_* macros are defined in CMakeLists.txt based on DISKANN_VARIANT selection
+#ifdef BUILD_GREATOR
+#include "../adapters/greator/greator_adapter.hpp"
+#endif
+#ifdef BUILD_IPDISKANN
+#include "../adapters/ipdiskann/ipdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_LMDISKANN
+#include "../adapters/lmdiskann/lmdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_CLEANN
+#include "../adapters/cleann/cleann_adapter.hpp"
+#endif
+
 #include <iostream>
 #include <exception>
 #include <chrono>
@@ -20,8 +35,19 @@ namespace {
         // by explicitly referencing adapter classes
         [[maybe_unused]] auto w = WolverineAdapter{};
         [[maybe_unused]] auto m = MNRUAdapter{};
-        [[maybe_unused]] auto c = CleANNAdapter{};
         [[maybe_unused]] auto h = HNSWAdapter{};
+#ifdef BUILD_GREATOR
+        [[maybe_unused]] auto g = GreatorAdapter{};
+#endif
+#ifdef BUILD_IPDISKANN
+        [[maybe_unused]] auto ip = IPDiskANNAdapter{};
+#endif
+#ifdef BUILD_LMDISKANN
+        [[maybe_unused]] auto lm = LMDiskANNAdapter{};
+#endif
+#ifdef BUILD_CLEANN
+        [[maybe_unused]] auto c = CleANNAdapter{};
+#endif
     }
 }
 

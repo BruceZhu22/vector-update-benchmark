@@ -42,6 +42,30 @@ if(TARGET mnru_adapter)
     target_include_directories(sift1m_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/mnru)
 endif()
 
+if(TARGET greator_adapter)
+    target_link_libraries(sift1m_dynamic_benchmark 
+        -Wl,--whole-archive greator_adapter -Wl,--no-whole-archive)
+    target_include_directories(sift1m_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/greator
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/include)
+endif()
+
+if(TARGET ipdiskann_adapter)
+    target_link_libraries(sift1m_dynamic_benchmark 
+        -Wl,--whole-archive ipdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(sift1m_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/ipdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/IP-DiskANN/include)
+endif()
+
+if(TARGET lmdiskann_adapter)
+    target_link_libraries(sift1m_dynamic_benchmark 
+        -Wl,--whole-archive lmdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(sift1m_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/lmdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/LM-DiskANN/include)
+endif()
+
 target_include_directories(sift1m_dynamic_benchmark PRIVATE
     ${CMAKE_SOURCE_DIR}/include
 )
@@ -141,6 +165,30 @@ if(TARGET mnru_adapter)
     target_include_directories(ood_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/mnru)
 endif()
 
+if(TARGET greator_adapter)
+    target_link_libraries(ood_dynamic_benchmark 
+        -Wl,--whole-archive greator_adapter -Wl,--no-whole-archive)
+    target_include_directories(ood_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/greator
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/include)
+endif()
+
+if(TARGET ipdiskann_adapter)
+    target_link_libraries(ood_dynamic_benchmark 
+        -Wl,--whole-archive ipdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(ood_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/ipdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/IP-DiskANN/include)
+endif()
+
+if(TARGET lmdiskann_adapter)
+    target_link_libraries(ood_dynamic_benchmark 
+        -Wl,--whole-archive lmdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(ood_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/lmdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/LM-DiskANN/include)
+endif()
+
 # Link OpenMP for parallel ground truth computation
 if(OpenMP_CXX_FOUND)
     target_link_libraries(ood_dynamic_benchmark OpenMP::OpenMP_CXX)
@@ -152,164 +200,140 @@ target_include_directories(ood_dynamic_benchmark PRIVATE
 
 set_property(TARGET ood_dynamic_benchmark PROPERTY CXX_STANDARD 17)
 
-# GIST Dynamic Benchmark Tool (high-dimensional 960-dim vectors)
-add_executable(gist_dynamic_benchmark gist_dynamic_benchmark.cpp)
-
-target_link_libraries(gist_dynamic_benchmark 
-    framework_core
-)
-
-# Add compile definitions for conditional includes
-if(BUILD_CLEANN)
-    target_compile_definitions(gist_dynamic_benchmark PRIVATE BUILD_CLEANN)
+# LAION-400M Benchmark Tool
+add_executable(laion_benchmark laion_benchmark.cpp)
+target_link_libraries(laion_benchmark framework_core)
+if(TARGET greator_adapter)
+    target_link_libraries(laion_benchmark -Wl,--whole-archive greator_adapter -Wl,--no-whole-archive)
+    target_include_directories(laion_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/greator
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/include)
+    target_compile_definitions(laion_benchmark PRIVATE BUILD_GREATOR)
 endif()
-if(BUILD_DISKANN)
-    target_compile_definitions(gist_dynamic_benchmark PRIVATE BUILD_DISKANN)
+if(TARGET ipdiskann_adapter)
+    target_link_libraries(laion_benchmark -Wl,--whole-archive ipdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(laion_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/ipdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/IP-DiskANN/include)
+    target_compile_definitions(laion_benchmark PRIVATE BUILD_IPDISKANN)
 endif()
-
-# Conditionally link adapters based on what's built
-if(TARGET diskann_adapter)
-    target_link_libraries(gist_dynamic_benchmark 
-        -Wl,--whole-archive diskann_adapter -Wl,--no-whole-archive)
-    target_include_directories(gist_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/diskann)
+if(TARGET lmdiskann_adapter)
+    target_link_libraries(laion_benchmark -Wl,--whole-archive lmdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(laion_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/lmdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/LM-DiskANN/include)
+    target_compile_definitions(laion_benchmark PRIVATE BUILD_LMDISKANN)
 endif()
-
 if(TARGET cleann_adapter)
-    target_link_libraries(gist_dynamic_benchmark 
-        -Wl,--whole-archive cleann_adapter -Wl,--no-whole-archive)
+    target_link_libraries(laion_benchmark -Wl,--whole-archive cleann_adapter -Wl,--no-whole-archive)
+    target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/cleann)
+    target_compile_definitions(laion_benchmark PRIVATE BUILD_CLEANN)
+endif()
+if(TARGET hnsw_adapter)
+    target_link_libraries(laion_benchmark -Wl,--whole-archive hnsw_adapter -Wl,--no-whole-archive)
+    target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/hnsw)
+endif()
+if(TARGET wolverine_adapter)
+    target_link_libraries(laion_benchmark -Wl,--whole-archive wolverine_adapter -Wl,--no-whole-archive)
+    target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/wolverine)
+endif()
+if(TARGET mnru_adapter)
+    target_link_libraries(laion_benchmark -Wl,--whole-archive mnru_adapter -Wl,--no-whole-archive)
+    target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/mnru)
+endif()
+target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/include)
+set_property(TARGET laion_benchmark PROPERTY CXX_STANDARD 17)
+
+# GIST Dynamic Benchmark Tool
+add_executable(gist_dynamic_benchmark gist_dynamic_benchmark.cpp)
+target_link_libraries(gist_dynamic_benchmark framework_core)
+if(TARGET greator_adapter)
+    target_link_libraries(gist_dynamic_benchmark -Wl,--whole-archive greator_adapter -Wl,--no-whole-archive)
+    target_include_directories(gist_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/greator
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/include)
+endif()
+if(TARGET ipdiskann_adapter)
+    target_link_libraries(gist_dynamic_benchmark -Wl,--whole-archive ipdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(gist_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/ipdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/IP-DiskANN/include)
+endif()
+if(TARGET lmdiskann_adapter)
+    target_link_libraries(gist_dynamic_benchmark -Wl,--whole-archive lmdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(gist_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/lmdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/LM-DiskANN/include)
+endif()
+if(TARGET cleann_adapter)
+    target_link_libraries(gist_dynamic_benchmark -Wl,--whole-archive cleann_adapter -Wl,--no-whole-archive)
     target_include_directories(gist_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/cleann)
 endif()
-
 if(TARGET hnsw_adapter)
-    target_link_libraries(gist_dynamic_benchmark 
-        -Wl,--whole-archive hnsw_adapter -Wl,--no-whole-archive)
+    target_link_libraries(gist_dynamic_benchmark -Wl,--whole-archive hnsw_adapter -Wl,--no-whole-archive)
     target_include_directories(gist_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/hnsw)
 endif()
-
 if(TARGET wolverine_adapter)
-    target_link_libraries(gist_dynamic_benchmark 
-        -Wl,--whole-archive wolverine_adapter -Wl,--no-whole-archive)
+    target_link_libraries(gist_dynamic_benchmark -Wl,--whole-archive wolverine_adapter -Wl,--no-whole-archive)
     target_include_directories(gist_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/wolverine)
 endif()
-
 if(TARGET mnru_adapter)
-    target_link_libraries(gist_dynamic_benchmark 
-        -Wl,--whole-archive mnru_adapter -Wl,--no-whole-archive)
+    target_link_libraries(gist_dynamic_benchmark -Wl,--whole-archive mnru_adapter -Wl,--no-whole-archive)
     target_include_directories(gist_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/mnru)
 endif()
-
 # Link OpenMP for parallel ground truth computation
 if(OpenMP_CXX_FOUND)
     target_link_libraries(gist_dynamic_benchmark OpenMP::OpenMP_CXX)
 endif()
-
-target_include_directories(gist_dynamic_benchmark PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
+target_include_directories(gist_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/include)
 set_property(TARGET gist_dynamic_benchmark PROPERTY CXX_STANDARD 17)
 
-# Wolverine GIST Diagnostic Test
-add_executable(test_wolverine_gist test_wolverine_gist.cpp)
-target_include_directories(test_wolverine_gist PRIVATE ${CMAKE_SOURCE_DIR}/algorithms/wolverine)
-target_link_libraries(test_wolverine_gist PRIVATE pthread)
-target_compile_options(test_wolverine_gist PRIVATE -O2 -march=native)
-set_property(TARGET test_wolverine_gist PROPERTY CXX_STANDARD 17)
-
-# Fixed Recall Benchmark Tool (auto-tune ef_search for 95% target recall)
-add_executable(fixed_recall_benchmark fixed_recall_benchmark.cpp)
-
-target_link_libraries(fixed_recall_benchmark 
-    framework_core
-)
-
-# Conditionally link adapters based on what's built
-if(TARGET diskann_adapter)
-    target_link_libraries(fixed_recall_benchmark 
-        -Wl,--whole-archive diskann_adapter -Wl,--no-whole-archive)
-    target_include_directories(fixed_recall_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/diskann)
+# Unified Dynamic Benchmark Tool (supports SIFT, GIST, LAION with fixed recall target)
+add_executable(unified_dynamic_benchmark unified_dynamic_benchmark.cpp)
+target_link_libraries(unified_dynamic_benchmark framework_core)
+if(TARGET greator_adapter)
+    target_link_libraries(unified_dynamic_benchmark -Wl,--whole-archive greator_adapter -Wl,--no-whole-archive)
+    target_include_directories(unified_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/greator
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/include)
 endif()
-
+if(TARGET ipdiskann_adapter)
+    target_link_libraries(unified_dynamic_benchmark -Wl,--whole-archive ipdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(unified_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/ipdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/IP-DiskANN/include)
+endif()
+if(TARGET lmdiskann_adapter)
+    target_link_libraries(unified_dynamic_benchmark -Wl,--whole-archive lmdiskann_adapter -Wl,--no-whole-archive)
+    target_include_directories(unified_dynamic_benchmark PRIVATE 
+        ${CMAKE_SOURCE_DIR}/adapters/lmdiskann
+        ${CMAKE_SOURCE_DIR}/algorithms/Greator/baseline/LM-DiskANN/include)
+endif()
 if(TARGET cleann_adapter)
-    target_link_libraries(fixed_recall_benchmark 
-        -Wl,--whole-archive cleann_adapter -Wl,--no-whole-archive)
-    target_include_directories(fixed_recall_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/cleann)
+    target_link_libraries(unified_dynamic_benchmark -Wl,--whole-archive cleann_adapter -Wl,--no-whole-archive)
+    target_include_directories(unified_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/cleann)
 endif()
-
 if(TARGET hnsw_adapter)
-    target_link_libraries(fixed_recall_benchmark 
-        -Wl,--whole-archive hnsw_adapter -Wl,--no-whole-archive)
-    target_include_directories(fixed_recall_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/hnsw)
+    target_link_libraries(unified_dynamic_benchmark -Wl,--whole-archive hnsw_adapter -Wl,--no-whole-archive)
+    target_include_directories(unified_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/hnsw)
 endif()
-
 if(TARGET wolverine_adapter)
-    target_link_libraries(fixed_recall_benchmark 
-        -Wl,--whole-archive wolverine_adapter -Wl,--no-whole-archive)
-    target_include_directories(fixed_recall_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/wolverine)
+    target_link_libraries(unified_dynamic_benchmark -Wl,--whole-archive wolverine_adapter -Wl,--no-whole-archive)
+    target_include_directories(unified_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/wolverine)
 endif()
-
 if(TARGET mnru_adapter)
-    target_link_libraries(fixed_recall_benchmark 
-        -Wl,--whole-archive mnru_adapter -Wl,--no-whole-archive)
-    target_include_directories(fixed_recall_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/mnru)
+    target_link_libraries(unified_dynamic_benchmark -Wl,--whole-archive mnru_adapter -Wl,--no-whole-archive)
+    target_include_directories(unified_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/mnru)
 endif()
-
-# Link OpenMP for parallel ground truth computation
 if(OpenMP_CXX_FOUND)
-    target_link_libraries(fixed_recall_benchmark OpenMP::OpenMP_CXX)
+    target_link_libraries(unified_dynamic_benchmark OpenMP::OpenMP_CXX)
 endif()
-
-target_include_directories(fixed_recall_benchmark PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-set_property(TARGET fixed_recall_benchmark PROPERTY CXX_STANDARD 17)
-
-# LAION-400M Benchmark Tool (T2I OOD and I2I in-distribution)
-add_executable(laion_benchmark laion_benchmark.cpp)
-
-target_link_libraries(laion_benchmark 
-    framework_core
-)
-
-if(TARGET cleann_adapter)
-    target_link_libraries(laion_benchmark 
-        -Wl,--whole-archive cleann_adapter -Wl,--no-whole-archive)
-    target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/cleann)
-endif()
-
-if(TARGET hnsw_adapter)
-    target_link_libraries(laion_benchmark 
-        -Wl,--whole-archive hnsw_adapter -Wl,--no-whole-archive)
-    target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/hnsw)
-endif()
-
-if(TARGET wolverine_adapter)
-    target_link_libraries(laion_benchmark 
-        -Wl,--whole-archive wolverine_adapter -Wl,--no-whole-archive)
-    target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/wolverine)
-endif()
-
-if(TARGET mnru_adapter)
-    target_link_libraries(laion_benchmark 
-        -Wl,--whole-archive mnru_adapter -Wl,--no-whole-archive)
-    target_include_directories(laion_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/adapters/mnru)
-endif()
-
-if(OpenMP_CXX_FOUND)
-    target_link_libraries(laion_benchmark OpenMP::OpenMP_CXX)
-endif()
-
-target_include_directories(laion_benchmark PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-set_property(TARGET laion_benchmark PROPERTY CXX_STANDARD 17)
+target_include_directories(unified_dynamic_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/include)
+set_property(TARGET unified_dynamic_benchmark PROPERTY CXX_STANDARD 17)
 
 message(STATUS "Building SIFT1M Dynamic Benchmark tool")
 message(STATUS "Building OOD Benchmark tool")
 message(STATUS "Building OOD Dynamic Benchmark tool")
+message(STATUS "Building LAION-400M Benchmark tool")
 message(STATUS "Building GIST Dynamic Benchmark tool")
-message(STATUS "Building Wolverine GIST Diagnostic tool")
-message(STATUS "Building Fixed Recall Benchmark tool")
-message(STATUS "Building LAION Benchmark tool")
+message(STATUS "Building Unified Dynamic Benchmark tool")

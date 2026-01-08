@@ -30,7 +30,12 @@ public:
     // Wolverine parameters
     static constexpr int M = 16;
     static constexpr int EF_CONSTRUCTION = 200;
+    // Wolverine delete model constants from original paper:
+    // 0=VIOLENT_DELETE, 1=PINTOPOUT_DELETE, 2=SEARCH_DELETE, 
+    // 3=TWOHOP_DELETE, 4=APPROXIMATE_TWOHOP_DELETE, 5=REFACTOR_DELETE
+    // Original Wolverine uses model=0 (VIOLENT_DELETE) by default
     static constexpr int WOLVERINE_DELETE_MODEL = 0;  // VIOLENT_DELETE
+    static constexpr int NEW_LINK_SIZE = 16;  // Same as M for graph repair
     
     WolverineAdapterImpl() = default;
     ~WolverineAdapterImpl() = default;
@@ -77,18 +82,41 @@ public:
     }
     
     void remove(size_t id) {
-        // Use simple markDelete for stability
+        // For high-dimensional data (>500D), use simple markDelete
+        // patchDelete VIOLENT_DELETE model is too aggressive on high-dim data
+        // and removes too many edges, causing recall to drop
+        if (dimension_ > 500) {
         hnsw_index_->markDelete(id);
+        } else {
+            // Use Wolverine's patchDelete for graph repair (same as original algorithm)
+            std::vector<hnswlib::labeltype> delete_list = {static_cast<hnswlib::labeltype>(id)};
+            hnsw_index_->patchDelete(delete_list, WOLVERINE_DELETE_MODEL, NEW_LINK_SIZE, 1);
+        }
         current_count_--;
     }
     
     void batch_remove(const std::vector<size_t>& ids) {
         if (ids.empty()) return;
         
-        // Use markDelete for stability (patchDelete crashes in some scenarios)
-        for (size_t id : ids) {
-            hnsw_index_->markDelete(id);
+        // For high-dimensional data (>500D), use simple markDelete
+        // patchDelete VIOLENT_DELETE is too aggressive on high-dim data
+        if (dimension_ > 500) {
+            for (size_t id : ids) {
+                hnsw_index_->markDelete(id);
+            }
+            current_count_ -= ids.size();
+            return;
         }
+        
+        // Use Wolverine's patchDelete with VIOLENT_DELETE (model=0) for graph repair
+        // This matches the original Wolverine implementation
+        std::vector<hnswlib::labeltype> delete_list;
+        delete_list.reserve(ids.size());
+        for (size_t id : ids) {
+            delete_list.push_back(static_cast<hnswlib::labeltype>(id));
+        }
+        
+        hnsw_index_->patchDelete(delete_list, WOLVERINE_DELETE_MODEL, NEW_LINK_SIZE, 1);
         current_count_ -= ids.size();
     }
     

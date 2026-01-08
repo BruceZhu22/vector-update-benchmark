@@ -164,8 +164,10 @@ void MNRUAdapter::insert_vector(const Vector& vector, size_t id) {
     
     auto start = std::chrono::high_resolution_clock::now();
     
-    // Use replace_deleted=true to reuse deleted slots and trigger repair
-    MNRU_INDEX()->addPoint(vector.raw_data(), id, true);  // replace_deleted=true
+    // Use replace_deleted=false to use full addPoint logic (builds proper connections)
+    // When true, it uses updatePoint which only does local repair and results in lower degree
+    // Trade-off: memory grows slightly since deleted slots aren't reused, but recall is better
+    MNRU_INDEX()->addPoint(vector.raw_data(), id, false);  // replace_deleted=false for full insert
     current_count_++;
     insert_count_++;
     
@@ -180,13 +182,10 @@ void MNRUAdapter::update_vector(size_t id, const Vector& new_vector) {
     
     auto start = std::chrono::high_resolution_clock::now();
     
-    // Use MN-RU's updatePoint method with neighbor repair
-    // repairConnectionsForUpdate(dataPoint, entryPointId, dataPointId, dataPointLevel, maxLevel)
+    // Use MN-RU's updatePoint method which internally calls repairConnectionsForUpdate
+    // Note: updatePoint already handles the repair, no need to call repairConnectionsForUpdate separately
+    // The updateNeighborProbability=1.0 means always update neighbors
     MNRU_INDEX()->updatePoint(new_vector.raw_data(), id, 1.0f);
-    // Get the entry point and max level from the index
-    auto entry_point = MNRU_INDEX()->enterpoint_node_;
-    auto max_level = MNRU_INDEX()->maxlevel_;
-    MNRU_INDEX()->repairConnectionsForUpdate(new_vector.raw_data(), entry_point, id, 0, max_level);
     
     update_count_++;
     

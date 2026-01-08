@@ -31,13 +31,24 @@
 
 // Include our adapter interfaces
 #include "../include/vector_index_adapter.hpp"
-// Conditionally include CleANN if available
-#ifdef BUILD_CLEANN
-#include "../adapters/cleann/cleann_adapter.hpp"
-#endif
 #include "../adapters/hnsw/hnsw_adapter.hpp"
 #include "../adapters/wolverine/wolverine_adapter.hpp"
 #include "../adapters/mnru/mnru_adapter.hpp"
+
+// DiskANN-based adapters are mutually exclusive - include based on build configuration
+// These BUILD_* macros are defined in CMakeLists.txt based on DISKANN_VARIANT selection
+#ifdef BUILD_GREATOR
+#include "../adapters/greator/greator_adapter.hpp"
+#endif
+#ifdef BUILD_IPDISKANN
+#include "../adapters/ipdiskann/ipdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_LMDISKANN
+#include "../adapters/lmdiskann/lmdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_CLEANN
+#include "../adapters/cleann/cleann_adapter.hpp"
+#endif
 
 using namespace vub;
 
@@ -49,8 +60,11 @@ struct DynamicOODBenchmarkResults {
     double build_time_sec = 0.0;
     size_t initial_vectors = 0;
     int dimension = 0;
+    int tuned_ef_search = 0;           // ef_search tuned for target recall
+    double initial_recall = 0.0;       // Recall at initial build
+    double initial_qps = 0.0;          // QPS at initial build
     
-    // Cycle metrics  
+    // Cycle metrics (index 0 = initial state, 1..N = after update cycles)
     std::vector<double> cycle_delete_times_ms;
     std::vector<double> cycle_insert_times_ms;
     std::vector<double> cycle_search_times_ms;
@@ -59,52 +73,57 @@ struct DynamicOODBenchmarkResults {
     std::vector<size_t> cycle_index_size;
     
     void print_summary() const {
-        std::cout << "\n" << std::string(60, '=') << "\n";
+        std::cout << "\n" << std::string(70, '=') << "\n";
         std::cout << "OOD DYNAMIC BENCHMARK RESULTS - " << algorithm_name;
         if (!algorithm_version.empty()) {
             std::cout << " v" << algorithm_version;
         }
-        std::cout << "\n" << std::string(60, '=') << "\n";
+        std::cout << "\n" << std::string(70, '=') << "\n";
         
         std::cout << "Dataset: Text2Image (OOD - Out of Distribution)\n";
         std::cout << "  - Initial vectors: " << initial_vectors << " x " << dimension << "\n";
         std::cout << "  - Build time: " << std::fixed << std::setprecision(2) << build_time_sec << "s\n";
+        std::cout << "  - Tuned ef_search: " << tuned_ef_search << "\n";
+        std::cout << "  - Initial recall@10: " << std::fixed << std::setprecision(3) << initial_recall << "\n";
+        std::cout << "  - Initial QPS: " << std::fixed << std::setprecision(0) << initial_qps << "\n";
         
-        int cycles = static_cast<int>(cycle_delete_times_ms.size());
-        std::cout << "\nCycle Performance (" << cycles << " cycle" << (cycles != 1 ? "s" : "") << "):\n";
+        // Calculate averages (excluding initial state at index 0)
+        int cycles = static_cast<int>(cycle_delete_times_ms.size()) - 1;  // Exclude initial
+        std::cout << "\nUpdate Cycle Performance (" << cycles << " cycle" << (cycles != 1 ? "s" : "") << "):\n";
         
-        // Calculate averages
-        double avg_delete = 0, avg_insert = 0, avg_search = 0, avg_recall = 0, avg_memory = 0;
-        for (size_t i = 0; i < cycle_delete_times_ms.size(); ++i) {
+        double avg_delete = 0, avg_insert = 0, avg_recall = 0;
+        for (size_t i = 1; i < cycle_delete_times_ms.size(); ++i) {  // Start from 1 to skip initial
             avg_delete += cycle_delete_times_ms[i];
             avg_insert += cycle_insert_times_ms[i];
-            avg_search += cycle_search_times_ms[i];
             avg_recall += cycle_recall_at_10[i];
-            avg_memory += cycle_memory_usage_mb[i];
         }
         if (cycles > 0) {
             avg_delete /= cycles;
             avg_insert /= cycles;
-            avg_search /= cycles;
             avg_recall /= cycles;
-            avg_memory /= cycles;
         }
         
         std::cout << "  - Average delete time: " << std::fixed << std::setprecision(1) << avg_delete << "ms\n";
         std::cout << "  - Average insert time: " << std::fixed << std::setprecision(1) << avg_insert << "ms\n";
-        std::cout << "  - Average search time: " << std::fixed << std::setprecision(1) << avg_search << "ms\n";
         std::cout << "  - Average recall@10: " << std::fixed << std::setprecision(3) << avg_recall << "\n";
-        std::cout << "  - Average memory usage: " << std::fixed << std::setprecision(1) << avg_memory << "MB\n";
+        std::cout << "  - Recall change: " << std::showpos << std::fixed << std::setprecision(3) 
+                  << (cycle_recall_at_10.back() - initial_recall) << std::noshowpos << "\n";
         
-        std::cout << "\nPer-Cycle Details:\n";
-        std::cout << "Cycle | Delete(ms) | Insert(ms) | Search(ms) | Recall@10 | Memory(MB)\n";
-        std::cout << "------|------------|------------|------------|-----------|----------\n";
+        std::cout << "\nPer-Cycle Details (Cycle 0 = Initial):\n";
+        std::cout << "Cycle | Delete(ms) | Insert(ms) | Recall@10 |       QPS | Memory(MB)\n";
+        std::cout << "------|------------|------------|-----------|-----------|----------\n";
         for (size_t i = 0; i < cycle_delete_times_ms.size(); ++i) {
-            std::cout << std::setw(5) << (i + 1) << " | "
+            double qps = 0;
+            if (cycle_search_times_ms[i] > 0) {
+                // Assume 1000 queries (or adjust based on actual query count)
+                qps = 1000.0 * 1000.0 / cycle_search_times_ms[i];  // queries per second
+            }
+            std::string cycle_label = (i == 0) ? "Init" : std::to_string(i);
+            std::cout << std::setw(5) << cycle_label << " | "
                       << std::setw(10) << std::fixed << std::setprecision(1) << cycle_delete_times_ms[i] << " | "
                       << std::setw(10) << std::fixed << std::setprecision(1) << cycle_insert_times_ms[i] << " | "
-                      << std::setw(10) << std::fixed << std::setprecision(1) << cycle_search_times_ms[i] << " | "
                       << std::setw(9) << std::fixed << std::setprecision(3) << cycle_recall_at_10[i] << " | "
+                      << std::setw(9) << std::fixed << std::setprecision(0) << qps << " | "
                       << std::setw(9) << std::fixed << std::setprecision(1) << cycle_memory_usage_mb[i] << "\n";
         }
     }
@@ -243,12 +262,6 @@ void perform_batch_delete(VectorIndexAdapter* adapter, const std::string& algo_n
             wolverine_adapter->batch_delete(ids_to_delete);
             batch_deleted = true;
         }
-    } else if (algo_name == "cleann" || algo_name == "diskann") {
-        auto* cleann_adapter = dynamic_cast<vub::CleANNAdapter*>(adapter);
-        if (cleann_adapter) {
-            cleann_adapter->batch_delete(ids_to_delete);
-            batch_deleted = true;
-        }
     } else if (algo_name == "mnru") {
         auto* mnru_adapter = dynamic_cast<vub::MNRUAdapter*>(adapter);
         if (mnru_adapter) {
@@ -256,6 +269,42 @@ void perform_batch_delete(VectorIndexAdapter* adapter, const std::string& algo_n
             batch_deleted = true;
         }
     }
+#ifdef BUILD_GREATOR
+    else if (algo_name == "greator") {
+        auto* greator_adapter = dynamic_cast<vub::GreatorAdapter*>(adapter);
+        if (greator_adapter) {
+            greator_adapter->batch_delete(ids_to_delete);
+            batch_deleted = true;
+        }
+    }
+#endif
+#ifdef BUILD_IPDISKANN
+    else if (algo_name == "ipdiskann" || algo_name == "ip-diskann") {
+        auto* ipdiskann_adapter = dynamic_cast<vub::IPDiskANNAdapter*>(adapter);
+        if (ipdiskann_adapter) {
+            ipdiskann_adapter->batch_delete(ids_to_delete);
+            batch_deleted = true;
+        }
+    }
+#endif
+#ifdef BUILD_LMDISKANN
+    else if (algo_name == "lmdiskann" || algo_name == "lm-diskann") {
+        auto* lmdiskann_adapter = dynamic_cast<vub::LMDiskANNAdapter*>(adapter);
+        if (lmdiskann_adapter) {
+            lmdiskann_adapter->batch_delete(ids_to_delete);
+            batch_deleted = true;
+        }
+    }
+#endif
+#ifdef BUILD_CLEANN
+    else if (algo_name == "cleann" || algo_name == "diskann") {
+        auto* cleann_adapter = dynamic_cast<vub::CleANNAdapter*>(adapter);
+        if (cleann_adapter) {
+            cleann_adapter->batch_delete(ids_to_delete);
+            batch_deleted = true;
+        }
+    }
+#endif
     
     // Fallback to single-item delete
     if (!batch_deleted) {
@@ -276,33 +325,39 @@ void perform_batch_insert(VectorIndexAdapter* adapter,
 void print_usage(const char* program) {
     std::cout << "Usage: " << program << " [options]\n"
               << "Options:\n"
-              << "  --algorithm <name>     Algorithm to test (mnru, hnsw, wolverine, diskann, cleann, all)\n"
+              << "  --algorithm <name>     Algorithm to test (mnru, hnsw, wolverine, greator, ipdiskann, lmdiskann, cleann, all)\n"
               << "  --base-file <path>     Path to base vectors file (fbin format)\n"
               << "  --query-file <path>    Path to query vectors file (fbin format)\n"
-              << "  --initial-size <n>     Initial index size (default: 10000)\n"
-              << "  --delete-size <n>      Vectors to delete per cycle (default: 1000)\n"
-              << "  --insert-size <n>      Vectors to insert per cycle (default: 1000)\n"
-              << "  --num-cycles <n>       Number of update cycles (default: 5)\n"
-              << "  --num-queries <n>      Number of queries per evaluation (default: 100)\n"
-              << "  --ef-construction <n>  HNSW ef_construction (default: 200)\n"
-              << "  --ef-search <n>        HNSW ef_search (default: 200)\n"
-              << "  --M <n>                HNSW M (default: 16)\n"
+              << "  --initial-size <n>     Initial index size (default: 1000000 for 1M)\n"
+              << "  --delete-size <n>      Vectors to delete per cycle (default: 100000)\n"
+              << "  --insert-size <n>      Vectors to insert per cycle (default: 100000)\n"
+              << "  --num-cycles <n>       Number of update cycles (default: 10)\n"
+              << "  --num-queries <n>      Number of queries per evaluation (default: 1000)\n"
+              << "  --target-recall <f>    Target recall at initial build (default: 0.95)\n"
+              << "  --ef-construction <n>  HNSW/DiskANN ef_construction (default: 200)\n"
+              << "  --ef-search <n>        Initial ef_search (will auto-tune for target recall)\n"
+              << "  --M <n>                HNSW M parameter (default: 16)\n"
+              << "  --R <n>                DiskANN R parameter (graph degree, default: 64)\n"
+              << "  --L <n>                DiskANN L parameter (build search list, default: 100)\n"
               << "  --help                 Show this help message\n";
 }
 
 int main(int argc, char** argv) {
-    // Default parameters
+    // Default parameters - optimized for 1M scale benchmark
     std::string algorithm = "all";
     std::string base_file = "datasets/text2image/base.10M.fbin";
     std::string query_file = "datasets/text2image/query.public.100K.fbin";
-    int initial_size = 10000;
-    int delete_size = 1000;
-    int insert_size = 1000;
-    int num_cycles = 5;
-    int num_queries = 100;
+    int initial_size = 1000000;      // 1M initial vectors
+    int delete_size = 100000;        // 100K delete per cycle
+    int insert_size = 100000;        // 100K insert per cycle
+    int num_cycles = 10;             // 10 update cycles
+    int num_queries = 1000;          // 1000 queries for evaluation
+    double target_recall = 0.95;     // Target 95% recall
     int ef_construction = 200;
-    int ef_search = 200;
+    int ef_search = 200;             // Will auto-tune for target recall
     int M = 16;
+    int R = 64;                      // DiskANN graph degree
+    int L_build = 100;               // DiskANN build search list size
     
     // Parse command line arguments
     for (int i = 1; i < argc; ++i) {
@@ -329,6 +384,12 @@ int main(int argc, char** argv) {
             ef_search = std::stoi(argv[++i]);
         } else if (arg == "--M" && i + 1 < argc) {
             M = std::stoi(argv[++i]);
+        } else if (arg == "--R" && i + 1 < argc) {
+            R = std::stoi(argv[++i]);
+        } else if (arg == "--L" && i + 1 < argc) {
+            L_build = std::stoi(argv[++i]);
+        } else if (arg == "--target-recall" && i + 1 < argc) {
+            target_recall = std::stod(argv[++i]);
         } else if (arg == "--help") {
             print_usage(argv[0]);
             return 0;
@@ -349,9 +410,11 @@ int main(int argc, char** argv) {
     std::cout << "  Delete/Insert per cycle: " << delete_size << "/" << insert_size << "\n";
     std::cout << "  Number of cycles: " << num_cycles << "\n";
     std::cout << "  Number of queries: " << num_queries << "\n";
+    std::cout << "  Target recall: " << std::fixed << std::setprecision(2) << target_recall << "\n";
     std::cout << "  Total vectors needed: " << total_vectors_needed << "\n";
     std::cout << "  HNSW parameters: M=" << M << ", ef_construction=" << ef_construction 
               << ", ef_search=" << ef_search << "\n";
+    std::cout << "  DiskANN parameters: R=" << R << ", L_build=" << L_build << "\n";
     std::cout << "============================================\n\n";
     
     // Load data
@@ -384,9 +447,24 @@ int main(int argc, char** argv) {
     int dimension = base_vectors[0].size();
     
     // Get list of algorithms to test
+    // Note: Only ONE DiskANN variant is available per build due to namespace conflicts
     std::vector<std::string> algorithms_to_test;
     if (algorithm == "all") {
-        algorithms_to_test = {"mnru", "hnsw", "wolverine", "diskann", "cleann"};
+        // Always available algorithms
+        algorithms_to_test = {"mnru", "hnsw", "wolverine"};
+        // Add the selected DiskANN variant
+#ifdef BUILD_GREATOR
+        algorithms_to_test.push_back("greator");
+#endif
+#ifdef BUILD_IPDISKANN
+        algorithms_to_test.push_back("ipdiskann");
+#endif
+#ifdef BUILD_LMDISKANN
+        algorithms_to_test.push_back("lmdiskann");
+#endif
+#ifdef BUILD_CLEANN
+        algorithms_to_test.push_back("cleann");
+#endif
     } else {
         algorithms_to_test = {algorithm};
     }
@@ -413,14 +491,32 @@ int main(int argc, char** argv) {
             results.initial_vectors = initial_size;
             results.dimension = dimension;
             
-            // Configure adapter
+            // Configure adapter with algorithm-specific parameters
             std::unordered_map<std::string, std::string> params;
             params["ef_construction"] = std::to_string(ef_construction);
             params["ef_search"] = std::to_string(ef_search);
             params["M"] = std::to_string(M);
             params["max_elements"] = std::to_string(initial_size + num_cycles * insert_size + 10000);
-            // Use Inner Product (MIPS) for Text2Image OOD dataset
-            params["metric"] = "IP";
+            
+            // Metric selection for Text2Image OOD dataset
+            // CleANN supports IP, but Greator/IPDiskANN/LMDiskANN only support L2/cosine
+            bool is_greator_variant = (algo_name == "greator" || algo_name == "ipdiskann" || 
+                                      algo_name == "lmdiskann");
+            if (is_greator_variant) {
+                params["metric"] = "L2";  // Greator variants only support L2/cosine
+                std::cout << "Note: Using L2 metric for " << algo_name 
+                          << " (IP not supported by this DiskANN variant)\\n";
+            } else {
+                params["metric"] = "IP";  // Use Inner Product (MIPS) for Text2Image
+            }
+            
+            // DiskANN-specific parameters (for Greator, IPDiskANN, LMDiskANN, CleANN)
+            params["R"] = std::to_string(R);                    // Graph degree
+            params["L"] = std::to_string(L_build);              // Build search list size
+            params["max_degree"] = std::to_string(R);           // Alias for R
+            params["alpha"] = "1.2";                            // Graph density parameter
+            params["num_threads"] = "32";                       // Parallel threads
+            
             adapter->set_parameters(params);
             
             // Build initial index
@@ -441,6 +537,67 @@ int main(int argc, char** argv) {
             for (int i = 0; i < initial_size; ++i) {
                 active_vectors[i] = i;
             }
+            
+            // Auto-tune ef_search to achieve target recall on initial index
+            std::cout << "Tuning ef_search for target recall " << std::fixed << std::setprecision(2) 
+                      << target_recall << "...\\n";
+            auto initial_gt = compute_dynamic_ground_truth_ip(
+                base_vectors, active_vectors, query_vectors, 10);
+            
+            int current_ef = ef_search;
+            double initial_recall = 0.0;
+            double initial_qps = 0.0;
+            
+            // Binary search for optimal ef_search
+            int ef_low = 10, ef_high = 500;
+            while (ef_low < ef_high) {
+                int ef_mid = (ef_low + ef_high) / 2;
+                adapter->set_ef_search(ef_mid);
+                
+                auto search_start = std::chrono::high_resolution_clock::now();
+                double recall = evaluate_recall_dynamic(adapter.get(), query_vectors, initial_gt, 10);
+                auto search_end = std::chrono::high_resolution_clock::now();
+                double search_time_ms = std::chrono::duration<double, std::milli>(search_end - search_start).count();
+                double qps = (query_vectors.size() * 1000.0) / search_time_ms;
+                
+                std::cout << "  ef_search=" << ef_mid << " -> recall=" << std::fixed << std::setprecision(3) 
+                          << recall << ", QPS=" << std::setprecision(0) << qps << "\\n";
+                
+                if (recall >= target_recall) {
+                    current_ef = ef_mid;
+                    initial_recall = recall;
+                    initial_qps = qps;
+                    ef_high = ef_mid;
+                } else {
+                    ef_low = ef_mid + 1;
+                }
+            }
+            
+            // Final verification with selected ef_search
+            adapter->set_ef_search(current_ef);
+            auto verify_start = std::chrono::high_resolution_clock::now();
+            initial_recall = evaluate_recall_dynamic(adapter.get(), query_vectors, initial_gt, 10);
+            auto verify_end = std::chrono::high_resolution_clock::now();
+            double verify_time_ms = std::chrono::duration<double, std::milli>(verify_end - verify_start).count();
+            initial_qps = (query_vectors.size() * 1000.0) / verify_time_ms;
+            
+            std::cout << "\\nInitial: ef_search=" << current_ef << ", recall=" << std::fixed 
+                      << std::setprecision(3) << initial_recall << ", QPS=" << std::setprecision(0) 
+                      << initial_qps << "\\n";
+            
+            // Store initial metrics in results struct
+            results.tuned_ef_search = current_ef;
+            results.initial_recall = initial_recall;
+            results.initial_qps = initial_qps;
+            
+            // Store initial metrics (cycle 0)
+            results.cycle_delete_times_ms.push_back(0.0);  // No delete at cycle 0
+            results.cycle_insert_times_ms.push_back(0.0);  // No insert at cycle 0
+            results.cycle_search_times_ms.push_back(verify_time_ms);
+            results.cycle_recall_at_10.push_back(initial_recall);
+            auto initial_metrics = adapter->get_metrics();
+            results.cycle_memory_usage_mb.push_back(initial_metrics.memory_usage_bytes / (1024.0 * 1024.0));
+            results.cycle_index_size.push_back(active_vectors.size());
             
             // Next ID to use for new vectors
             size_t next_id = initial_size;

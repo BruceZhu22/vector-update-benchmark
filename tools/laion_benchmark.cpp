@@ -30,7 +30,21 @@
 #include "../adapters/hnsw/hnsw_adapter.hpp"
 #include "../adapters/wolverine/wolverine_adapter.hpp"
 #include "../adapters/mnru/mnru_adapter.hpp"
+
+// DiskANN-based adapters are mutually exclusive - include based on build configuration
+// These BUILD_* macros are defined in CMakeLists.txt based on DISKANN_VARIANT selection
+#ifdef BUILD_GREATOR
+#include "../adapters/greator/greator_adapter.hpp"
+#endif
+#ifdef BUILD_IPDISKANN
+#include "../adapters/ipdiskann/ipdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_LMDISKANN
+#include "../adapters/lmdiskann/lmdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_CLEANN
 #include "../adapters/cleann/cleann_adapter.hpp"
+#endif
 
 using namespace vub;
 
@@ -347,9 +361,26 @@ long get_distance_computations(VectorIndexAdapter* adapter) {
     if (auto* wolverine = dynamic_cast<WolverineAdapter*>(adapter)) {
         return wolverine->get_distance_computations();
     }
+#ifdef BUILD_GREATOR
+    if (auto* greator = dynamic_cast<GreatorAdapter*>(adapter)) {
+        return greator->get_distance_computations();
+    }
+#endif
+#ifdef BUILD_IPDISKANN
+    if (auto* ipdiskann = dynamic_cast<IPDiskANNAdapter*>(adapter)) {
+        return ipdiskann->get_distance_computations();
+    }
+#endif
+#ifdef BUILD_LMDISKANN
+    if (auto* lmdiskann = dynamic_cast<LMDiskANNAdapter*>(adapter)) {
+        return lmdiskann->get_distance_computations();
+    }
+#endif
+#ifdef BUILD_CLEANN
     if (auto* cleann = dynamic_cast<CleANNAdapter*>(adapter)) {
         return cleann->get_distance_computations();
     }
+#endif
     return -1;  // Not supported
 }
 
@@ -363,9 +394,26 @@ void reset_distance_computations(VectorIndexAdapter* adapter) {
     if (auto* wolverine = dynamic_cast<WolverineAdapter*>(adapter)) {
         wolverine->reset_distance_computations();
     }
+#ifdef BUILD_GREATOR
+    if (auto* greator = dynamic_cast<GreatorAdapter*>(adapter)) {
+        greator->reset_distance_computations();
+    }
+#endif
+#ifdef BUILD_IPDISKANN
+    if (auto* ipdiskann = dynamic_cast<IPDiskANNAdapter*>(adapter)) {
+        ipdiskann->reset_distance_computations();
+    }
+#endif
+#ifdef BUILD_LMDISKANN
+    if (auto* lmdiskann = dynamic_cast<LMDiskANNAdapter*>(adapter)) {
+        lmdiskann->reset_distance_computations();
+    }
+#endif
+#ifdef BUILD_CLEANN
     if (auto* cleann = dynamic_cast<CleANNAdapter*>(adapter)) {
         cleann->reset_distance_computations();
     }
+#endif
 }
 
 // ============================================================================
@@ -373,18 +421,41 @@ void reset_distance_computations(VectorIndexAdapter* adapter) {
 // ============================================================================
 
 // Global configuration for number of threads
-static size_t g_num_threads = 96;  // Fixed to 96 threads
+// Use fewer threads (32) to avoid memory corruption in concurrent insertions
+static size_t g_num_threads = 32;
 
 void set_benchmark_threads(size_t num_threads) {
-    g_num_threads = num_threads > 0 ? num_threads : std::thread::hardware_concurrency();
+    g_num_threads = num_threads > 0 ? num_threads : std::min(32ul, (unsigned long)std::thread::hardware_concurrency());
+}
+
+// Check if algorithm supports multi-threaded insertion
+bool supports_parallel_insert(const std::string& algo_name) {
+    // HNSW-based algorithms support parallel insertion
+    return (algo_name == "HNSW" || algo_name == "Wolverine" || algo_name == "MN-RU");
 }
 
 // Multi-threaded insert for HNSW-based indexes
 void parallel_insert(VectorIndexAdapter* adapter, 
                      const std::vector<std::vector<float>>& base_vectors,
                      size_t start_id, size_t count, size_t num_threads = 0) {
+    std::string algo_name = adapter->get_algorithm_name();
+    
+    // DiskANN-based algorithms should use single-threaded insertion
+    if (!supports_parallel_insert(algo_name)) {
+        for (size_t i = 0; i < count; ++i) {
+            size_t vector_idx = start_id + i;
+            if (vector_idx < base_vectors.size()) {
+                Vector new_vector(base_vectors[vector_idx]);
+                adapter->insert_vector(new_vector, vector_idx);
+            }
+        }
+        return;
+    }
+    
     if (num_threads == 0) num_threads = g_num_threads;
     if (num_threads > count) num_threads = count;
+    // Cap at 32 threads to avoid memory corruption
+    num_threads = std::min(num_threads, (size_t)32);
     
     std::vector<std::thread> threads;
     size_t chunk_size = count / num_threads;
@@ -510,7 +581,7 @@ BenchmarkResults run_laion_i2i_benchmark(
     }
     
     // Set build parameters for CleANN/DiskANN
-    // For I2I (in-distribution), use R=64, L=200 to get 95%+ recall (same as T2I for fair comparison)
+    // For I2I (in-distribution), use R=12, L=35 to get ~92-93% recall (matching other algorithms)
     bool is_cleann_diskann = (algorithm_name == "cleann" || algorithm_name == "diskann" || 
         algorithm_name == "CleANN" || algorithm_name == "DiskANN" ||
         algorithm_name.find("CleANN") != std::string::npos ||
@@ -518,12 +589,15 @@ BenchmarkResults run_laion_i2i_benchmark(
     
     if (is_cleann_diskann) {
         std::unordered_map<std::string, std::string> build_params;
-        // R=64, L=200 for 95%+ recall (same as T2I for fair comparison)
+        // 10M 规模建议参数：max_degree/R=64, L=200, construction_threads=64, efConstruction=400
         build_params["max_degree"] = "64";
         build_params["L"] = "200";
         build_params["R"] = "64";
+        build_params["construction_threads"] = "64";
+        build_params["efConstruction"] = "400";
+        build_params["max_vectors"] = "10000000";
         adapter->set_parameters(build_params);
-        std::cout << "✓ Set build params for CleANN/DiskANN (R=64, L=200) for 95%+ recall\n";
+        std::cout << "✓ Set build params for CleANN/DiskANN (10M: R=64, L=200, efConstruction=400, threads=64, max_vectors=10M)\n";
     }
     
     std::cout << "✓ Adapter: " << adapter->get_algorithm_name() 
@@ -629,10 +703,32 @@ BenchmarkResults run_laion_i2i_benchmark(
         } else if (algo_name == "MN-RU") {
             auto* mnru_adapter = dynamic_cast<MNRUAdapter*>(adapter.get());
             if (mnru_adapter) mnru_adapter->batch_delete(ids_to_delete);
-        } else if (algo_name == "CleANN" || algo_name.find("CleANN") != std::string::npos) {
+        }
+#ifdef BUILD_GREATOR
+        else if (algo_name == "Greator" || algo_name.find("Greator") != std::string::npos) {
+            auto* greator_adapter = dynamic_cast<GreatorAdapter*>(adapter.get());
+            if (greator_adapter) greator_adapter->batch_delete(ids_to_delete);
+        }
+#endif
+#ifdef BUILD_IPDISKANN
+        else if (algo_name == "IP-DiskANN" || algo_name.find("IP-DiskANN") != std::string::npos) {
+            auto* ipdiskann_adapter = dynamic_cast<IPDiskANNAdapter*>(adapter.get());
+            if (ipdiskann_adapter) ipdiskann_adapter->batch_delete(ids_to_delete);
+        }
+#endif
+#ifdef BUILD_LMDISKANN
+        else if (algo_name == "LM-DiskANN" || algo_name.find("LM-DiskANN") != std::string::npos) {
+            auto* lmdiskann_adapter = dynamic_cast<LMDiskANNAdapter*>(adapter.get());
+            if (lmdiskann_adapter) lmdiskann_adapter->batch_delete(ids_to_delete);
+        }
+#endif
+#ifdef BUILD_CLEANN
+        else if (algo_name == "CleANN" || algo_name.find("CleANN") != std::string::npos) {
             auto* cleann_adapter = dynamic_cast<CleANNAdapter*>(adapter.get());
             if (cleann_adapter) cleann_adapter->batch_delete(ids_to_delete);
-        } else {
+        }
+#endif
+        else {
             // Multi-threaded delete for other algorithms
             parallel_delete(adapter.get(), ids_to_delete);
         }
@@ -657,8 +753,11 @@ BenchmarkResults run_laion_i2i_benchmark(
         if (avg_delete_dist >= 0) std::cout << ", " << std::setprecision(0) << avg_delete_dist << " dist/del";
         std::cout << ")\n";
         
-        // Insert phase (multi-threaded)
-        std::cout << "Inserting " << insert_size << " vectors (" << g_num_threads << " threads)... " << std::flush;
+        // Insert phase (algo_name already defined above)
+        bool use_parallel = supports_parallel_insert(algo_name);
+        std::cout << "Inserting " << insert_size << " vectors (" 
+                  << (use_parallel ? std::to_string(std::min(g_num_threads, (size_t)32)) + " threads" : "single-thread") 
+                  << ")... " << std::flush;
         
         // Reset distance computations before insert
         reset_distance_computations(adapter.get());
@@ -769,12 +868,15 @@ BenchmarkResults run_laion_benchmark(
         algorithm_name.find("CleANN") != std::string::npos ||
         algorithm_name.find("DiskANN") != std::string::npos) {
         std::unordered_map<std::string, std::string> build_params;
-        // T2I (OOD) is much harder - need very high params for 95% recall
+        // 10M 规模建议参数：max_degree/R=64, L=200, construction_threads=64, efConstruction=400
         build_params["max_degree"] = "64";
         build_params["L"] = "200";
         build_params["R"] = "64";
+        build_params["construction_threads"] = "64";
+        build_params["efConstruction"] = "400";
+        build_params["max_vectors"] = "10000000";
         adapter->set_parameters(build_params);
-        std::cout << "✓ Set build params for CleANN/DiskANN (R=64, L=200) for T2I 95% recall\n";
+        std::cout << "✓ Set build params for CleANN/DiskANN (10M: R=64, L=200, efConstruction=400, threads=64, max_vectors=10M)\n";
     }
     
     std::cout << "✓ Adapter: " << adapter->get_algorithm_name() 
@@ -865,19 +967,42 @@ BenchmarkResults run_laion_benchmark(
         auto delete_start = std::chrono::high_resolution_clock::now();
         
         std::string algo_name = adapter->get_algorithm_name();
+        bool batch_deleted = false;
         if (algo_name == "Wolverine") {
             auto* wolverine_adapter = dynamic_cast<WolverineAdapter*>(adapter.get());
-            if (wolverine_adapter) wolverine_adapter->batch_delete(ids_to_delete);
+            if (wolverine_adapter) { wolverine_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
         } else if (algo_name == "HNSW") {
             auto* hnsw_adapter = dynamic_cast<HNSWAdapter*>(adapter.get());
-            if (hnsw_adapter) hnsw_adapter->batch_delete(ids_to_delete);
+            if (hnsw_adapter) { hnsw_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
         } else if (algo_name == "MN-RU") {
             auto* mnru_adapter = dynamic_cast<MNRUAdapter*>(adapter.get());
-            if (mnru_adapter) mnru_adapter->batch_delete(ids_to_delete);
-        } else if (algo_name == "CleANN" || algo_name.find("CleANN") != std::string::npos) {
+            if (mnru_adapter) { mnru_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#ifdef BUILD_GREATOR
+        else if (algo_name == "Greator" || algo_name.find("Greator") != std::string::npos) {
+            auto* greator_adapter = dynamic_cast<GreatorAdapter*>(adapter.get());
+            if (greator_adapter) { greator_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#endif
+#ifdef BUILD_IPDISKANN
+        else if (algo_name == "IP-DiskANN" || algo_name.find("IP-DiskANN") != std::string::npos) {
+            auto* ipdiskann_adapter = dynamic_cast<IPDiskANNAdapter*>(adapter.get());
+            if (ipdiskann_adapter) { ipdiskann_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#endif
+#ifdef BUILD_LMDISKANN
+        else if (algo_name == "LM-DiskANN" || algo_name.find("LM-DiskANN") != std::string::npos) {
+            auto* lmdiskann_adapter = dynamic_cast<LMDiskANNAdapter*>(adapter.get());
+            if (lmdiskann_adapter) { lmdiskann_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#endif
+#ifdef BUILD_CLEANN
+        else if (algo_name == "CleANN" || algo_name.find("CleANN") != std::string::npos) {
             auto* cleann_adapter = dynamic_cast<CleANNAdapter*>(adapter.get());
-            if (cleann_adapter) cleann_adapter->batch_delete(ids_to_delete);
-        } else {
+            if (cleann_adapter) { cleann_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#endif
+        if (!batch_deleted) {
             for (size_t id : ids_to_delete) {
                 adapter->delete_vector(id);
             }
@@ -903,8 +1028,11 @@ BenchmarkResults run_laion_benchmark(
         if (avg_delete_dist >= 0) std::cout << ", " << std::setprecision(0) << avg_delete_dist << " dist/del";
         std::cout << ")\n";
         
-        // Insert phase (multi-threaded)
-        std::cout << "Inserting " << insert_size << " vectors (" << g_num_threads << " threads)... " << std::flush;
+        // Insert phase (algo_name already defined above)
+        bool use_parallel = supports_parallel_insert(algo_name);
+        std::cout << "Inserting " << insert_size << " vectors (" 
+                  << (use_parallel ? std::to_string(std::min(g_num_threads, (size_t)32)) + " threads" : "single-thread") 
+                  << ")... " << std::flush;
         
         // Reset distance computations before insert
         reset_distance_computations(adapter.get());
@@ -1032,15 +1160,15 @@ void print_results_summary(const std::vector<BenchmarkResults>& all_results) {
 // ============================================================================
 
 int main(int argc, char** argv) {
-    // Default configuration
-    std::string laion_base = "/data/share/users/pqyin/data/laion400m";
+    // ====== LAION10M 配置 ======
+    std::string laion_base = "/data/share/users/pqyin/data/laion400m"; // 如有需要可通过 --laion-path 指定
     std::string algorithm = "all";
     std::string scenario = "all";  // "T2I", "I2I", or "all"
-    size_t initial_size = 100000;
-    size_t delete_size = 10000;
-    size_t insert_size = 10000;
+    size_t initial_size = 1000000;      // 100万
+    size_t delete_size = 500000;        // 每轮删除50万
+    size_t insert_size = 500000;        // 每轮插入50万
     size_t num_cycles = 5;
-    size_t num_queries = 1000;
+    size_t num_queries = 10000;         // 查询1万
     size_t k = 10;
     double target_recall = 0.95;
     
@@ -1100,19 +1228,10 @@ int main(int argc, char** argv) {
     std::cout << "  Target recall: " << target_recall << "\n";
     std::cout << "============================================\n\n";
     
-    // Data paths - select appropriate base file based on total vectors needed
+    // 固定使用 laion10m
     size_t total_vectors_needed = initial_size + num_cycles * insert_size + num_queries;
-    std::string base_path;
-    if (total_vectors_needed <= 1000000) {
-        base_path = laion_base + "/base.1M.fbin";
-        std::cout << "Using base.1M.fbin (need " << total_vectors_needed << " vectors)\n";
-    } else if (total_vectors_needed <= 10000000) {
-        base_path = laion_base + "/base.10M.fbin";
-        std::cout << "Using base.10M.fbin (need " << total_vectors_needed << " vectors)\n";
-    } else {
-        base_path = laion_base + "/base.100M.fbin";
-        std::cout << "Using base.100M.fbin (need " << total_vectors_needed << " vectors)\n";
-    }
+    std::string base_path = laion_base + "/base.10M.fbin";
+    std::cout << "Using base.10M.fbin (need " << total_vectors_needed << " vectors)\n";
     std::string t2i_query_path = laion_base + "/laion_text_sample.fbin";
     std::string t2i_gt_path = laion_base + "/gt_1000_1M.bin";
     
@@ -1130,8 +1249,26 @@ int main(int argc, char** argv) {
     // Determine which algorithms to run
     std::vector<std::string> algorithms_to_test;
     if (algorithm == "all") {
-        // Use all available algorithms
-        algorithms_to_test = {"mnru", "wolverine", "hnsw", "diskann", "cleann"};
+        // Use all available algorithms - HNSW-based always available
+        algorithms_to_test = {"hnsw", "wolverine", "mnru"};
+        
+        // Add the DiskANN variant that was compiled (only one is available at a time)
+#ifdef BUILD_GREATOR
+        algorithms_to_test.push_back("greator");
+#endif
+#ifdef BUILD_IPDISKANN
+        algorithms_to_test.push_back("ipdiskann");
+#endif
+#ifdef BUILD_LMDISKANN
+        algorithms_to_test.push_back("lmdiskann");
+#endif
+#ifdef BUILD_CLEANN
+        algorithms_to_test.push_back("cleann");
+#endif
+        
+        std::cout << "Algorithms to test: ";
+        for (const auto& a : algorithms_to_test) std::cout << a << " ";
+        std::cout << "\n";
     } else {
         algorithms_to_test = {algorithm};
     }

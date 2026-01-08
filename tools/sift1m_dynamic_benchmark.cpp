@@ -15,16 +15,24 @@
 
 // Include our adapter interfaces
 #include "../include/vector_index_adapter.hpp"
-// Conditionally include CleANN if available
-#ifdef BUILD_CLEANN
-#include "../adapters/cleann/cleann_adapter.hpp"
-#endif
-// NOTE: DiskANN adapter header not included to avoid symbol conflicts with CleANN
-// The "diskann" algorithm name uses CleANN implementation (which is based on DiskANN)
-// #include "../adapters/diskann/diskann_adapter.hpp"
 #include "../adapters/hnsw/hnsw_adapter.hpp"
 #include "../adapters/wolverine/wolverine_adapter.hpp"
 #include "../adapters/mnru/mnru_adapter.hpp"
+
+// DiskANN-based adapters are mutually exclusive - include based on build configuration
+// These BUILD_* macros are defined in CMakeLists.txt based on DISKANN_VARIANT selection
+#ifdef BUILD_GREATOR
+#include "../adapters/greator/greator_adapter.hpp"
+#endif
+#ifdef BUILD_IPDISKANN
+#include "../adapters/ipdiskann/ipdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_LMDISKANN
+#include "../adapters/lmdiskann/lmdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_CLEANN
+#include "../adapters/cleann/cleann_adapter.hpp"
+#endif
 
 using namespace vub;
 
@@ -389,6 +397,117 @@ double evaluate_recall(VectorIndexAdapter* adapter,
     return evaluated_queries > 0 ? total_recall / evaluated_queries : 0.0;
 }
 
+// Measure recall and QPS at a given ef_search value (multi-threaded)
+std::pair<double, double> measure_recall_qps(
+    VectorIndexAdapter* adapter,
+    const std::vector<std::vector<float>>& queries,
+    const std::vector<std::vector<size_t>>& ground_truth,
+    size_t k,
+    int ef_search,
+    size_t num_threads = 32) {
+    
+    adapter->set_ef_search(ef_search);
+    
+    size_t num_queries = std::min(queries.size(), ground_truth.size());
+    std::vector<double> recall_per_query(num_queries, 0.0);
+    std::vector<int> valid_query(num_queries, 0);
+    
+    auto start = std::chrono::high_resolution_clock::now();
+    
+    #pragma omp parallel for num_threads(num_threads) schedule(dynamic, 10)
+    for (size_t i = 0; i < num_queries; ++i) {
+        try {
+            Vector query_vector(queries[i]);
+            auto result = adapter->search(query_vector, k);
+            
+            if (result.neighbors.empty()) continue;
+            
+            std::set<size_t> retrieved(result.neighbors.begin(), result.neighbors.end());
+            std::set<size_t> expected;
+            for (size_t j = 0; j < std::min(k, ground_truth[i].size()); ++j) {
+                expected.insert(ground_truth[i][j]);
+            }
+            
+            int hits = 0;
+            for (size_t gt_id : expected) {
+                if (retrieved.count(gt_id)) hits++;
+            }
+            
+            recall_per_query[i] = static_cast<double>(hits) / std::min(k, expected.size());
+            valid_query[i] = 1;
+        } catch (...) { }
+    }
+    
+    auto end = std::chrono::high_resolution_clock::now();
+    double time_ms = std::chrono::duration<double, std::milli>(end - start).count();
+    
+    // Aggregate results
+    double total_recall = 0.0;
+    int evaluated = 0;
+    for (size_t i = 0; i < num_queries; ++i) {
+        if (valid_query[i]) {
+            total_recall += recall_per_query[i];
+            evaluated++;
+        }
+    }
+    
+    double qps = (evaluated * 1000.0) / time_ms;
+    double recall = evaluated > 0 ? total_recall / evaluated : 0.0;
+    
+    return {recall, qps};
+}
+
+// Binary search for ef_search to achieve target recall
+int tune_ef_for_recall(
+    VectorIndexAdapter* adapter,
+    const std::vector<std::vector<float>>& queries,
+    const std::vector<std::vector<size_t>>& ground_truth,
+    size_t k,
+    double target_recall,
+    double& achieved_recall,
+    double& achieved_qps,
+    size_t num_threads = 32) {
+    
+    int lo = k, hi = 500;
+    int best_ef = lo;
+    achieved_recall = 0.0;
+    achieved_qps = 0.0;
+    
+    // Check if target is achievable
+    auto [max_recall, max_qps] = measure_recall_qps(adapter, queries, ground_truth, k, hi, num_threads);
+    if (max_recall < target_recall) {
+        std::cout << "  Warning: Target recall " << target_recall << " not achievable, max=" 
+                  << std::fixed << std::setprecision(3) << max_recall << "\n";
+        achieved_recall = max_recall;
+        achieved_qps = max_qps;
+        return hi;
+    }
+    
+    // Binary search
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        auto [recall, qps] = measure_recall_qps(adapter, queries, ground_truth, k, mid, num_threads);
+        std::cout << "  ef_search=" << mid << " -> recall=" << std::fixed << std::setprecision(3) 
+                  << recall << ", QPS=" << std::setprecision(0) << qps << "\n";
+        
+        if (recall >= target_recall) {
+            hi = mid;
+            best_ef = mid;
+            achieved_recall = recall;
+            achieved_qps = qps;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    
+    // Final measurement
+    auto [final_recall, final_qps] = measure_recall_qps(adapter, queries, ground_truth, k, best_ef, num_threads);
+    achieved_recall = final_recall;
+    achieved_qps = final_qps;
+    
+    return best_ef;
+}
+
 BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name, 
                                        size_t initial_size = 1000000,
                                        size_t delete_size = 50000,
@@ -396,7 +515,9 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
                                        size_t k = 10,
                                        size_t num_queries = 1000,
                                        size_t num_cycles = 5,
-                                       bool use_dynamic_gt = true) {  // NEW: option to use dynamic GT
+                                       bool use_dynamic_gt = true,
+                                       double target_recall = 0.95,
+                                       size_t num_threads = 32) {  // Number of parallel search threads
     BenchmarkResults results;
     results.algorithm_name = algorithm_name;
     
@@ -465,6 +586,17 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
     
     std::cout << "✓ Tracking " << active_vectors.size() << " active vectors for dynamic GT\n";
     
+    // Set DiskANN-specific parameters: R=64, L=100
+    std::unordered_map<std::string, std::string> params;
+    params["R"] = "64";
+    params["L"] = "100";
+    params["max_degree"] = "64";
+    params["alpha"] = "1.2";
+    params["num_threads"] = "32";
+    params["max_elements"] = std::to_string(initial_size + num_cycles * insert_size + 100000);
+    adapter->set_parameters(params);
+    std::cout << "✓ Set parameters: R=64, L=100, alpha=1.2\n";
+    
     auto build_start = std::chrono::high_resolution_clock::now();
     adapter->build_index(initial_dataset);
     auto build_end = std::chrono::high_resolution_clock::now();
@@ -475,17 +607,17 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
     std::cout << "✅ Initial index built in " << std::fixed << std::setprecision(2) 
               << results.build_time_sec << "s\n";
     
-    // Evaluate initial index quality (before any deletions/insertions)
-    std::cout << "\n🔍 Evaluating initial index quality...\n";
-    double initial_recall;
-    if (use_dynamic_gt) {
-        // Use dynamic GT for initial evaluation too (should match static for initial state)
-        auto initial_dynamic_gt = compute_dynamic_ground_truth(query_vectors, active_vectors, k, num_queries);
-        initial_recall = evaluate_recall_dynamic(adapter.get(), query_vectors, initial_dynamic_gt, k);
-    } else {
-        initial_recall = evaluate_recall(adapter.get(), query_vectors, static_ground_truth, k);
-    }
-    std::cout << "✓ Initial Recall@" << k << ": " << std::fixed << std::setprecision(3) << initial_recall << "\n";
+    // Evaluate initial index quality and tune ef_search for target recall
+    std::cout << "\n🎯 Tuning ef_search for target recall " << std::fixed << std::setprecision(2) << target_recall << "...\n";
+    auto initial_dynamic_gt = compute_dynamic_ground_truth(query_vectors, active_vectors, k, num_queries);
+    
+    double initial_recall, initial_qps;
+    int tuned_ef = tune_ef_for_recall(adapter.get(), query_vectors, initial_dynamic_gt, k, 
+                                       target_recall, initial_recall, initial_qps, num_threads);
+    
+    std::cout << "\n✓ Initial: ef_search=" << tuned_ef 
+              << ", recall=" << std::fixed << std::setprecision(3) << initial_recall 
+              << ", QPS=" << std::setprecision(0) << initial_qps << " (" << num_threads << " threads)\n";
     
     // Phase 2: Dynamic operations (sliding window test)
     std::cout << "\n🔄 Starting dynamic operations (" << num_cycles << " cycles, " << delete_size << " delete/insert per cycle)...\n";
@@ -531,12 +663,6 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
                 hnsw_adapter->batch_delete(ids_to_delete);
                 batch_deleted = true;
             }
-        } else if (algo_name == "CleANN" || algo_name == "DiskANN") {
-            auto* cleann_adapter = dynamic_cast<vub::CleANNAdapter*>(adapter.get());
-            if (cleann_adapter) {
-                cleann_adapter->batch_delete(ids_to_delete);
-                batch_deleted = true;
-            }
         } else if (algo_name == "MN-RU") {
             auto* mnru_adapter = dynamic_cast<vub::MNRUAdapter*>(adapter.get());
             if (mnru_adapter) {
@@ -544,6 +670,42 @@ BenchmarkResults run_dynamic_benchmark(const std::string& algorithm_name,
                 batch_deleted = true;
             }
         }
+#ifdef BUILD_GREATOR
+        else if (algo_name == "Greator" || algo_name.find("Greator") != std::string::npos) {
+            auto* greator_adapter = dynamic_cast<vub::GreatorAdapter*>(adapter.get());
+            if (greator_adapter) {
+                greator_adapter->batch_delete(ids_to_delete);
+                batch_deleted = true;
+            }
+        }
+#endif
+#ifdef BUILD_IPDISKANN
+        else if (algo_name == "IP-DiskANN" || algo_name.find("IP-DiskANN") != std::string::npos) {
+            auto* ipdiskann_adapter = dynamic_cast<vub::IPDiskANNAdapter*>(adapter.get());
+            if (ipdiskann_adapter) {
+                ipdiskann_adapter->batch_delete(ids_to_delete);
+                batch_deleted = true;
+            }
+        }
+#endif
+#ifdef BUILD_LMDISKANN
+        else if (algo_name == "LM-DiskANN" || algo_name.find("LM-DiskANN") != std::string::npos) {
+            auto* lmdiskann_adapter = dynamic_cast<vub::LMDiskANNAdapter*>(adapter.get());
+            if (lmdiskann_adapter) {
+                lmdiskann_adapter->batch_delete(ids_to_delete);
+                batch_deleted = true;
+            }
+        }
+#endif
+#ifdef BUILD_CLEANN
+        else if (algo_name == "CleANN" || algo_name == "DiskANN") {
+            auto* cleann_adapter = dynamic_cast<vub::CleANNAdapter*>(adapter.get());
+            if (cleann_adapter) {
+                cleann_adapter->batch_delete(ids_to_delete);
+                batch_deleted = true;
+            }
+        }
+#endif
         
         // Fallback to single-item delete if batch delete not available
         if (!batch_deleted) {
@@ -653,6 +815,9 @@ int main(int argc, char* argv[]) {
         size_t num_cycles = 5;
         bool use_dynamic_gt = true;  // NEW: default to dynamic GT
         
+        double target_recall = 0.95;  // Default target recall
+        size_t num_threads = 32;      // Default number of threads for parallel search
+        
         for (int i = 1; i < argc; i++) {
             std::string arg = argv[i];
             if (arg == "--algorithm" && i + 1 < argc) {
@@ -671,6 +836,10 @@ int main(int argc, char* argv[]) {
                 num_queries = std::stoull(argv[++i]);
             } else if (arg == "--num-cycles" && i + 1 < argc) {
                 num_cycles = std::stoull(argv[++i]);
+            } else if (arg == "--target-recall" && i + 1 < argc) {
+                target_recall = std::stod(argv[++i]);
+            } else if (arg == "--num-threads" && i + 1 < argc) {
+                num_threads = std::stoull(argv[++i]);
             } else if (arg == "--dynamic-gt") {
                 use_dynamic_gt = true;
             } else if (arg == "--static-gt") {
@@ -688,6 +857,9 @@ int main(int argc, char* argv[]) {
         std::cout << "  - Cycles: " << num_cycles << "\n";
         std::cout << "  - k: " << k << "\n";
         std::cout << "  - Queries: " << num_queries << "\n";
+        std::cout << "  - Target recall: " << std::fixed << std::setprecision(2) << target_recall << "\n";
+        std::cout << "  - Search threads: " << num_threads << "\n";
+        std::cout << "  - DiskANN params: R=64, L=100, alpha=1.2\n";
         std::cout << "  - Ground Truth: " << (use_dynamic_gt ? "DYNAMIC (accurate)" : "STATIC (may be inaccurate after updates)") << "\n\n";
         
         // Show available algorithms
@@ -713,7 +885,7 @@ int main(int argc, char* argv[]) {
                 std::cout << "Testing algorithm: " << algo << "\n";
                 std::cout << std::string(70, '-') << "\n";
                 
-                auto results = run_dynamic_benchmark(algo, initial_size, delete_size, insert_size, k, num_queries, num_cycles, use_dynamic_gt);
+                auto results = run_dynamic_benchmark(algo, initial_size, delete_size, insert_size, k, num_queries, num_cycles, use_dynamic_gt, target_recall, num_threads);
                 results.print_summary();
                 all_results.push_back(results);
                 

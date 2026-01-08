@@ -25,7 +25,21 @@
 #include "../adapters/hnsw/hnsw_adapter.hpp"
 #include "../adapters/wolverine/wolverine_adapter.hpp"
 #include "../adapters/mnru/mnru_adapter.hpp"
+
+// DiskANN-based adapters are mutually exclusive - include based on build configuration
+// These BUILD_* macros are defined in CMakeLists.txt based on DISKANN_VARIANT selection
+#ifdef BUILD_GREATOR
+#include "../adapters/greator/greator_adapter.hpp"
+#endif
+#ifdef BUILD_IPDISKANN
+#include "../adapters/ipdiskann/ipdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_LMDISKANN
+#include "../adapters/lmdiskann/lmdiskann_adapter.hpp"
+#endif
+#ifdef BUILD_CLEANN
 #include "../adapters/cleann/cleann_adapter.hpp"
+#endif
 
 using namespace vub;
 
@@ -470,6 +484,7 @@ FixedRecallResults run_fixed_recall_benchmark(
         std::string algo_name = adapter->get_algorithm_name();
         std::cout << "algo=" << algo_name << "... " << std::flush;
         
+        bool batch_deleted = false;
         if (algo_name == "Wolverine") {
             std::cout << "calling batch_delete... " << std::flush;
             auto* wolverine_adapter = dynamic_cast<vub::WolverineAdapter*>(adapter.get());
@@ -477,20 +492,43 @@ FixedRecallResults run_fixed_recall_benchmark(
                 std::cout << "adapter valid... " << std::flush;
                 wolverine_adapter->batch_delete(ids_to_delete);
                 std::cout << "done... " << std::flush;
+                batch_deleted = true;
             }
         } else if (algo_name == "HNSW") {
             auto* hnsw_adapter = dynamic_cast<vub::HNSWAdapter*>(adapter.get());
-            if (hnsw_adapter) hnsw_adapter->batch_delete(ids_to_delete);
+            if (hnsw_adapter) { hnsw_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
         } else if (algo_name == "MN-RU") {
             auto* mnru_adapter = dynamic_cast<vub::MNRUAdapter*>(adapter.get());
-            if (mnru_adapter) mnru_adapter->batch_delete(ids_to_delete);
-        } else if (algo_name == "CleANN" || algo_name.find("CleANN") != std::string::npos) {
+            if (mnru_adapter) { mnru_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#ifdef BUILD_GREATOR
+        else if (algo_name == "Greator" || algo_name.find("Greator") != std::string::npos) {
+            auto* greator_adapter = dynamic_cast<vub::GreatorAdapter*>(adapter.get());
+            if (greator_adapter) { greator_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#endif
+#ifdef BUILD_IPDISKANN
+        else if (algo_name == "IP-DiskANN" || algo_name.find("IP-DiskANN") != std::string::npos) {
+            auto* ipdiskann_adapter = dynamic_cast<vub::IPDiskANNAdapter*>(adapter.get());
+            if (ipdiskann_adapter) { ipdiskann_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#endif
+#ifdef BUILD_LMDISKANN
+        else if (algo_name == "LM-DiskANN" || algo_name.find("LM-DiskANN") != std::string::npos) {
+            auto* lmdiskann_adapter = dynamic_cast<vub::LMDiskANNAdapter*>(adapter.get());
+            if (lmdiskann_adapter) { lmdiskann_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#endif
+#ifdef BUILD_CLEANN
+        else if (algo_name == "CleANN" || algo_name.find("CleANN") != std::string::npos) {
             // CleANN's batch_delete calls consolidate_deletes internally
             // This also covers "DiskANN (CleANN-based)" alias
             auto* cleann_adapter = dynamic_cast<vub::CleANNAdapter*>(adapter.get());
-            if (cleann_adapter) cleann_adapter->batch_delete(ids_to_delete);
-        } else {
+            if (cleann_adapter) { cleann_adapter->batch_delete(ids_to_delete); batch_deleted = true; }
+        }
+#endif
             // For other algorithms, use individual delete
+        if (!batch_deleted) {
             for (size_t id : ids_to_delete) {
                 adapter->delete_vector(id);
             }

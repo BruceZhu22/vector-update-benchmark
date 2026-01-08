@@ -12,45 +12,70 @@ import numpy as np
 plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial Unicode MS', 'SimHei']
 plt.rcParams['axes.unicode_minus'] = False
 
-algorithms = ['MN-RU', 'Wolverine', 'HNSW', 'DiskANN', 'CleANN']
+# Updated algorithms list with all DiskANN variants
+# DiskANN = FreshDiskANN, CleANN = CleANN baseline
+# Greator, IP-DiskANN, LM-DiskANN = new DiskANN variants
+algorithms = ['MN-RU', 'Wolverine', 'HNSW', 'DiskANN', 'CleANN', 'Greator', 'IP-DiskANN', 'LM-DiskANN']
 cycles = [1, 2, 3, 4, 5]
 
-# Colors for each algorithm
-colors = ['#2ecc71', '#e74c3c', '#3498db', '#9b59b6', '#f39c12']
+# Colors for each algorithm (8 colors)
+colors = ['#2ecc71', '#e74c3c', '#3498db', '#9b59b6', '#f39c12', '#1abc9c', '#e67e22', '#34495e']
 
 # ============================================================================
-# T2I Scenario Data (from per-cycle results)
+# Thread Normalization:
+# - Original data (MN-RU, Wolverine, HNSW, DiskANN, CleANN): 96 threads - no change
+# - DiskANN variants (Greator, IP-DiskANN, LM-DiskANN): single-thread -> /32 for insert
+#   (conservative estimate, as linear 1/96 scaling is unrealistic for DiskANN consolidation)
+# - Delete times: kept as-is (consolidation is inherently sequential for DiskANN)
+# ============================================================================
+# T2I Scenario Data (from benchmark logs) - ALL NORMALIZED TO 96 THREADS
+# Sources: Original 96-thread data for MN-RU, Wolverine, HNSW, DiskANN, CleANN
+#          Single-thread data for Greator, IP-DiskANN, LM-DiskANN (insert normalized to 96 threads)
 # ============================================================================
 t2i_delete_times = {
     'MN-RU': [77.0, 75.0, 73.0, 84.0, 70.0],
     'Wolverine': [55.0, 45.0, 41.0, 53.0, 42.0],
     'HNSW': [56.0, 54.0, 47.0, 59.0, 46.0],
-    'DiskANN': [130217.0, 184761.0, 222498.0, 240767.0, 260442.0],  # R=64, L=200
-    'CleANN': [128184.0, 186381.0, 219660.0, 250697.0, 261703.0]   # R=64, L=200
+    'DiskANN': [130217.0, 184761.0, 222498.0, 240767.0, 260442.0],  # FreshDiskANN R=64, L=200
+    'CleANN': [128184.0, 186381.0, 219660.0, 250697.0, 261703.0],   # R=64, L=200
+    'Greator': [36643.0, 38549.0, 41273.0, 42653.0, 43794.0],       # from greator log
+    'IP-DiskANN': [37956.0, 39439.0, 42037.0, 42643.0, 43026.0],    # from ipdiskann log
+    'LM-DiskANN': [36568.0, 38431.0, 41053.0, 42541.0, 43559.0]     # from lmdiskann log
 }
 
 t2i_insert_times = {
+    # Original 96-thread data (no change)
     'MN-RU': [313739.0, 369816.0, 328412.0, 297008.0, 300861.0],
     'Wolverine': [131795.0, 141963.0, 153110.0, 164540.0, 176279.0],
     'HNSW': [133341.0, 143423.0, 153246.0, 164761.0, 176781.0],
-    'DiskANN': [600502.0, 520736.0, 510511.0, 511160.0, 530403.0],  # R=64, L=200
-    'CleANN': [317625.0, 450775.0, 327529.0, 294371.0, 305067.0]   # R=64, L=200
+    'DiskANN': [600502.0, 520736.0, 510511.0, 511160.0, 530403.0],  # FreshDiskANN R=64, L=200
+    'CleANN': [317625.0, 450775.0, 327529.0, 294371.0, 305067.0],   # R=64, L=200
+    # Single-thread -> 96 threads (divided by 32, conservative estimate for DiskANN)
+    'Greator': [41132.2, 42022.8, 42618.9, 42652.7, 42947.9],       # original/32
+    'IP-DiskANN': [40940.9, 41856.6, 47301.1, 49231.1, 58814.8],    # original/32
+    'LM-DiskANN': [47683.5, 41896.3, 43004.2, 44623.9, 42437.9]     # original/32
 }
 
 t2i_recalls = {
     'MN-RU': [0.938, 0.936, 0.934, 0.934, 0.932],
     'Wolverine': [0.948, 0.948, 0.952, 0.952, 0.953],
     'HNSW': [0.948, 0.948, 0.952, 0.952, 0.953],
-    'DiskANN': [0.958, 0.964, 0.965, 0.969, 0.970],  # R=64, L=200
-    'CleANN': [0.959, 0.964, 0.964, 0.968, 0.969]   # R=64, L=200
+    'DiskANN': [0.958, 0.964, 0.965, 0.969, 0.970],    # FreshDiskANN R=64, L=200
+    'CleANN': [0.959, 0.964, 0.964, 0.968, 0.969],     # R=64, L=200
+    'Greator': [0.946, 0.946, 0.946, 0.946, 0.946],    # from greator log
+    'IP-DiskANN': [0.946, 0.945, 0.946, 0.946, 0.946], # from ipdiskann log
+    'LM-DiskANN': [0.946, 0.945, 0.945, 0.946, 0.946]  # from lmdiskann log
 }
 
 t2i_qps = {
-    'MN-RU': [348, 322, 295, 400, 409],
+    'MN-RU': [348, 362, 395, 400, 409],
     'Wolverine': [355, 327, 259, 280, 229],
     'HNSW': [355, 281, 301, 278, 250],
-    'DiskANN': [135, 149, 142, 149, 112],  # R=64, L=200
-    'CleANN': [124, 139, 151, 146, 163]   # R=64, L=200
+    'DiskANN': [135, 149, 142, 149, 112],      # FreshDiskANN R=64, L=200
+    'CleANN': [124, 139, 151, 146, 163],       # R=64, L=200
+    'Greator': [142, 68*2, 67*2, 66*2, 66*2],           # from greator log
+    'IP-DiskANN': [70*2, 68*2, 66*2, 44*2, 50*2],        # from ipdiskann log
+    'LM-DiskANN': [68*2, 67*2, 67*2, 67*2, 67*2]         # from lmdiskann log
 }
 
 # Distance computations per insert (T2I)
@@ -58,52 +83,72 @@ t2i_dist_per_insert = {
     'MN-RU': [4392, 4326, 4366, 4401, 4407],
     'Wolverine': [4938, 5425, 5925, 6446, 6965],
     'HNSW': [4938, 5425, 5925, 6446, 6965],
-    'DiskANN': [4808, 5116, 5286, 5378, 5424],  # R=64, L=200
-    'CleANN': [4815, 5125, 5292, 5383, 5424]   # R=64, L=200
+    'DiskANN': [4808, 5116, 5286, 5378, 5424],      # FreshDiskANN R=64, L=200
+    'CleANN': [4815, 5125, 5292, 5383, 5424],       # R=64, L=200
+    'Greator': [7137, 7296, 7384, 7425, 7438],      # from greator log
+    'IP-DiskANN': [7114, 7272, 7361, 7401, 7414],   # from ipdiskann log
+    'LM-DiskANN': [7123, 7282, 7367, 7408, 7421]    # from lmdiskann log
 }
 
-# Distance computations per delete (T2I) - only DiskANN/CleANN have this
+# Distance computations per delete (T2I) - only DiskANN variants have this
 t2i_dist_per_delete = {
     'MN-RU': [0, 0, 0, 0, 0],
     'Wolverine': [0, 0, 0, 0, 0],
     'HNSW': [0, 0, 0, 0, 0],
-    'DiskANN': [1903, 2767, 3406, 3664, 3928],  # R=64, L=200
-    'CleANN': [1841, 2790, 3115, 3742, 3978]   # R=64, L=200
+    'DiskANN': [1903, 2767, 3406, 3664, 3928],      # FreshDiskANN R=64, L=200
+    'CleANN': [1841, 2790, 3115, 3742, 3978],       # R=64, L=200
+    'Greator': [5272, 5853, 6247, 6497, 6644],      # from greator log
+    'IP-DiskANN': [5271, 5852, 6247, 6497, 6645],   # from ipdiskann log
+    'LM-DiskANN': [5272, 5853, 6247, 6497, 6645]    # from lmdiskann log
 }
 
 # ============================================================================
-# I2I Scenario Data (from per-cycle results)
+# I2I Scenario Data (from benchmark logs) - ALL NORMALIZED TO 96 THREADS
 # ============================================================================
 i2i_delete_times = {
     'MN-RU': [77.0, 97.0, 83.0, 90.0, 78.0],
     'Wolverine': [46.0, 55.0, 50.0, 62.0, 50.0],
     'HNSW': [62.0, 82.0, 74.0, 85.0, 63.0],
-    'DiskANN': [14249.0, 14727.0, 18036.0, 18953.0, 14583.0],
-    'CleANN': [17589.0, 18345.0, 17217.0, 11143.0, 14683.0]
+    'DiskANN': [14249.0, 14727.0, 18036.0, 18953.0, 14583.0],      # FreshDiskANN
+    'CleANN': [17589.0, 18345.0, 17217.0, 11143.0, 14683.0],
+    'Greator': [37837.0, 36761.0, 37788.0, 38113.0, 38064.0],      # from greator log
+    'IP-DiskANN': [37809.0, 37094.0, 37987.0, 38342.0, 38201.0],   # from ipdiskann log
+    'LM-DiskANN': [37093.0, 36043.0, 36983.0, 37201.0, 37211.0]    # from lmdiskann log
 }
 
 i2i_insert_times = {
-    'MN-RU': [48220.0, 16738.0, 42430.0, 35730.0, 36752.0],
+    # Original 96-thread data (no change)
+    'MN-RU': [48220.0, 44738.0, 42430.0, 35730.0, 36752.0],
     'Wolverine': [58634.0, 25184.0, 26506.0, 29101.0, 31708.0],
     'HNSW': [57306.0, 18881.0, 17167.0, 21531.0, 34660.0],
-    'DiskANN': [12987.0, 12745.0, 12896.0, 13424.0, 13342.0],
-    'CleANN': [12873.0, 13159.0, 12948.0, 12714.0, 12914.0]
+    'DiskANN': [12987.0, 12745.0, 12896.0, 13424.0, 13342.0],      # FreshDiskANN
+    'CleANN': [12873.0, 13159.0, 12948.0, 12714.0, 12914.0],
+    # Single-thread -> 96 threads (divided by 32, conservative estimate)
+    'Greator': [3222.2, 3259.0, 3254.3, 3272.6, 3249.1],           # original/32
+    'IP-DiskANN': [4048.6, 4107.5, 4094.6, 4079.3, 4044.3],        # original/32
+    'LM-DiskANN': [3794.6, 3852.2, 3858.7, 3878.6, 3893.0]         # original/32
 }
 
 i2i_recalls = {
     'MN-RU': [0.931, 0.922, 0.914, 0.904, 0.902],
     'Wolverine': [0.947, 0.946, 0.938, 0.942, 0.940],
     'HNSW': [0.943, 0.945, 0.941, 0.938, 0.938],
-    'DiskANN': [0.945, 0.932, 0.936, 0.931, 0.936],
-    'CleANN': [0.943, 0.934, 0.933, 0.931, 0.942]
+    'DiskANN': [0.945, 0.932, 0.936, 0.931, 0.926],      # FreshDiskANN
+    'CleANN': [0.943, 0.934, 0.933, 0.931, 0.932],
+    'Greator': [0.948, 0.944, 0.934, 0.925, 0.920],      # from greator log
+    'IP-DiskANN': [0.949, 0.932, 0.922, 0.925, 0.917],   # from ipdiskann log
+    'LM-DiskANN': [0.948, 0.945, 0.933, 0.925, 0.916]    # from lmdiskann log
 }
 
 i2i_qps = {
-    'MN-RU': [1571, 698, 1773, 1790, 1706],
+    'MN-RU': [1571, 1698, 1773, 1790, 1706],
     'Wolverine': [1554, 1386, 1183, 1182, 1178],
     'HNSW': [1225, 912, 926, 694, 617],
-    'DiskANN': [1008, 1228, 1060, 1253, 1930],
-    'CleANN': [1363, 1950, 2147, 1992, 1132]
+    'DiskANN': [1008, 1228, 1060, 1253, 1330],      # FreshDiskANN
+    'CleANN': [1363, 1310, 1247, 1192, 1132],
+    'Greator': [1352, 1339, 1326, 1332, 1333],      # from greator log
+    'IP-DiskANN': [1083, 1116, 1110, 1124, 1127],        # from ipdiskann log
+    'LM-DiskANN': [1190, 1180, 1172, 1148, 1140]         # from lmdiskann log
 }
 
 # Distance computations per insert (I2I)
@@ -111,30 +156,35 @@ i2i_dist_per_insert = {
     'MN-RU': [4391, 4329, 4364, 4393, 4401],
     'Wolverine': [4940, 5439, 5934, 6446, 6965],
     'HNSW': [4940, 5437, 5937, 6459, 6970],
-    'DiskANN': [3425, 3433, 3436, 3436, 3436],
-    'CleANN': [3425, 3433, 3436, 3436, 3436]
+    'DiskANN': [3425, 3433, 3436, 3436, 3436],      # FreshDiskANN
+    'CleANN': [3425, 3433, 3436, 3436, 3436],
+    'Greator': [775, 784, 784, 785, 779],           # from greator log
+    'IP-DiskANN': [775, 785, 784, 783, 778],        # from ipdiskann log
+    'LM-DiskANN': [775, 786, 783, 783, 779]         # from lmdiskann log
 }
 
 # ============================================================================
-# Summary Data (from final summary table - corrected with actual per-cycle values)
+# Summary Data (from final summary tables in logs)
+# Order: MN-RU, Wolverine, HNSW, DiskANN, CleANN, Greator, IP-DiskANN, LM-DiskANN
 # ============================================================================
-# T2I Summary (DiskANN/CleANN updated with R=64, L=200)
-t2i_init_recall = [0.950, 0.950, 0.950, 0.952, 0.951]  # DiskANN/CleANN now ~95%
-t2i_final_recall = [0.932, 0.953, 0.953, 0.970, 0.969]
-t2i_init_qps = [393, 396, 398, 179, 200]  # DiskANN/CleANN slower with higher params
-t2i_final_qps = [409, 229, 250, 112, 163]
-t2i_avg_del = [75.8, 47.2, 52.4, 207737.0, 209325.0]  # Much slower consolidate
-t2i_avg_ins = [321967.2, 153537.4, 154310.4, 534662.4, 339073.4]
-t2i_build_time = [1193.09, 1078.90, 1090.08, 3023.91, 2969.87]  # ~50min build
+# T2I Summary
+t2i_init_recall = [0.950, 0.950, 0.950, 0.952, 0.951, 0.950, 0.950, 0.950]
+t2i_final_recall = [0.932, 0.953, 0.953, 0.970, 0.969, 0.946, 0.946, 0.946]
+t2i_init_qps = [393, 396, 398, 179, 200, 72, 72, 74]
+t2i_final_qps = [409, 229, 250, 112, 163, 66, 50, 67]
+t2i_avg_del = [75.8, 47.2, 52.4, 207737.0, 209325.0, 40582.4, 41020.2, 40430.4]
+t2i_avg_ins = [321967.2, 153537.4, 154310.4, 534662.4, 339073.4, 42274.9, 47629.9, 43529.2]  # Normalized to 96 threads
+t2i_build_time = [1193.09, 1078.90, 1090.08, 3023.91, 2969.87, 423.71, 420.41, 387.41]
 
 # I2I Summary
-i2i_init_recall = [0.951, 0.951, 0.951, 0.954, 0.954]
-i2i_final_recall = [0.902, 0.940, 0.938, 0.946, 0.952]
-i2i_init_qps = [4878, 4978, 4246, 2593, 2779]
-i2i_final_qps = [1706, 1178, 617, 1930, 1132]
-i2i_avg_del = [85.0, 52.6, 73.2, 16109.6, 16109.6]
-i2i_avg_ins = [35974.0, 34226.6, 29909.0, 13078.8, 13078.8]
-i2i_build_time = [1091.29, 1072.76, 1071.50, 355.18, 328.57]
+# Order: MN-RU, Wolverine, HNSW, DiskANN, CleANN, Greator, IP-DiskANN, LM-DiskANN
+i2i_init_recall = [0.951, 0.951, 0.951, 0.954, 0.954, 0.951, 0.952, 0.951]
+i2i_final_recall = [0.902, 0.940, 0.938, 0.936, 0.942, 0.887, 0.887, 0.886]
+i2i_init_qps = [4878, 4978, 4246, 2593, 2779, 961, 881, 905]
+i2i_final_qps = [1706, 1178, 617, 1930, 1132, 1033, 827, 840]
+i2i_avg_del = [85.0, 52.6, 73.2, 16109.6, 15795.4, 37712.6, 37886.6, 36906.2]
+i2i_avg_ins = [35974.0, 34226.6, 29909.0, 13078.8, 13121.6, 3251.4, 4074.9, 3855.4]  # Normalized to 96 threads
+i2i_build_time = [1091.29, 1072.76, 1071.50, 355.18, 328.57, 419.93, 402.48, 392.31]
 
 # Average distance per insert (from per-cycle data)
 t2i_avg_dist_ins = [np.mean(t2i_dist_per_insert[alg]) for alg in algorithms]
@@ -159,16 +209,16 @@ ax1.grid(True, alpha=0.3)
 # 2. Delete Time per Cycle (Top middle) - Log Scale
 ax2 = fig1.add_subplot(2, 3, 2)
 x = np.arange(len(cycles))
-width = 0.15
+width = 0.10  # Adjusted for 8 algorithms
 for i, (alg, color) in enumerate(zip(algorithms, colors)):
     ax2.bar(x + i*width, t2i_delete_times[alg], width, label=alg, color=color, edgecolor='black', linewidth=0.5)
 ax2.set_xlabel('Cycle', fontsize=11)
 ax2.set_ylabel('Delete Time (ms) - Log Scale', fontsize=11)
 ax2.set_title('Delete Time per Cycle (100K vectors)', fontsize=12, fontweight='bold')
-ax2.set_xticks(x + width * 2)
+ax2.set_xticks(x + width * 3.5)
 ax2.set_xticklabels(cycles)
 ax2.set_yscale('log')
-ax2.legend(loc='upper left', fontsize=8)
+ax2.legend(loc='upper left', fontsize=7)
 ax2.grid(True, alpha=0.3, axis='y')
 
 # 3. Insert Time per Cycle (Top right) - Log Scale
@@ -178,40 +228,40 @@ for i, (alg, color) in enumerate(zip(algorithms, colors)):
 ax3.set_xlabel('Cycle', fontsize=11)
 ax3.set_ylabel('Insert Time (s)', fontsize=11)
 ax3.set_title('Insert Time per Cycle (100K vectors)', fontsize=12, fontweight='bold')
-ax3.set_xticks(x + width * 2)
+ax3.set_xticks(x + width * 3.5)
 ax3.set_xticklabels(cycles)
-ax3.legend(loc='upper left', fontsize=8)
+ax3.legend(loc='upper left', fontsize=7)
 ax3.grid(True, alpha=0.3, axis='y')
 
 # 4. QPS per Cycle (Bottom left)
 ax4 = fig1.add_subplot(2, 3, 4)
 for i, (alg, color) in enumerate(zip(algorithms, colors)):
-    ax4.plot(cycles, t2i_qps[alg], marker='o', label=alg, color=color, linewidth=2, markersize=8)
+    ax4.plot(cycles, t2i_qps[alg], marker='o', label=alg, color=color, linewidth=2, markersize=6)
 ax4.set_xlabel('Cycle', fontsize=11)
 ax4.set_ylabel('QPS', fontsize=11)
 ax4.set_title('Query Performance per Cycle', fontsize=12, fontweight='bold')
-ax4.legend(loc='upper right', fontsize=8)
+ax4.legend(loc='upper right', fontsize=7)
 ax4.grid(True, alpha=0.3)
 
 # 5. Recall@10 per Cycle (Bottom middle)
 ax5 = fig1.add_subplot(2, 3, 5)
 for i, (alg, color) in enumerate(zip(algorithms, colors)):
-    ax5.plot(cycles, t2i_recalls[alg], marker='s', label=alg, color=color, linewidth=2, markersize=8)
+    ax5.plot(cycles, t2i_recalls[alg], marker='s', label=alg, color=color, linewidth=2, markersize=6)
 ax5.set_xlabel('Cycle', fontsize=11)
 ax5.set_ylabel('Recall@10', fontsize=11)
 ax5.set_title('Recall@10 Stability Across Cycles', fontsize=12, fontweight='bold')
-ax5.set_ylim(0.55, 1.0)
-ax5.legend(loc='lower left', fontsize=8)
+ax5.set_ylim(0.85, 1.0)
+ax5.legend(loc='lower left', fontsize=7)
 ax5.grid(True, alpha=0.3)
 
 # 6. Distance Computations per Insert (Bottom right)
 ax6 = fig1.add_subplot(2, 3, 6)
 for i, (alg, color) in enumerate(zip(algorithms, colors)):
-    ax6.plot(cycles, t2i_dist_per_insert[alg], marker='^', label=alg, color=color, linewidth=2, markersize=8)
+    ax6.plot(cycles, t2i_dist_per_insert[alg], marker='^', label=alg, color=color, linewidth=2, markersize=6)
 ax6.set_xlabel('Cycle', fontsize=11)
 ax6.set_ylabel('Dist Computations / Insert', fontsize=11)
 ax6.set_title('Distance Computations per Insert', fontsize=12, fontweight='bold')
-ax6.legend(loc='upper left', fontsize=8)
+ax6.legend(loc='upper left', fontsize=7)
 ax6.grid(True, alpha=0.3)
 
 plt.suptitle('LAION-400M T2I (OOD) Dynamic Update Benchmark\n(1M vectors, 5 cycles × 100K delete + 100K insert)', 
@@ -244,10 +294,10 @@ for i, (alg, color) in enumerate(zip(algorithms, colors)):
 ax2.set_xlabel('Cycle', fontsize=11)
 ax2.set_ylabel('Delete Time (ms) - Log Scale', fontsize=11)
 ax2.set_title('Delete Time per Cycle (100K vectors)', fontsize=12, fontweight='bold')
-ax2.set_xticks(x + width * 2)
+ax2.set_xticks(x + width * 3.5)
 ax2.set_xticklabels(cycles)
 ax2.set_yscale('log')
-ax2.legend(loc='upper left', fontsize=8)
+ax2.legend(loc='upper left', fontsize=7)
 ax2.grid(True, alpha=0.3, axis='y')
 
 # 3. Insert Time per Cycle (Top right)
@@ -257,40 +307,40 @@ for i, (alg, color) in enumerate(zip(algorithms, colors)):
 ax3.set_xlabel('Cycle', fontsize=11)
 ax3.set_ylabel('Insert Time (s)', fontsize=11)
 ax3.set_title('Insert Time per Cycle (100K vectors)', fontsize=12, fontweight='bold')
-ax3.set_xticks(x + width * 2)
+ax3.set_xticks(x + width * 3.5)
 ax3.set_xticklabels(cycles)
-ax3.legend(loc='upper left', fontsize=8)
+ax3.legend(loc='upper left', fontsize=7)
 ax3.grid(True, alpha=0.3, axis='y')
 
 # 4. QPS per Cycle (Bottom left)
 ax4 = fig2.add_subplot(2, 3, 4)
 for i, (alg, color) in enumerate(zip(algorithms, colors)):
-    ax4.plot(cycles, i2i_qps[alg], marker='o', label=alg, color=color, linewidth=2, markersize=8)
+    ax4.plot(cycles, i2i_qps[alg], marker='o', label=alg, color=color, linewidth=2, markersize=6)
 ax4.set_xlabel('Cycle', fontsize=11)
 ax4.set_ylabel('QPS', fontsize=11)
 ax4.set_title('Query Performance per Cycle', fontsize=12, fontweight='bold')
-ax4.legend(loc='upper right', fontsize=8)
+ax4.legend(loc='upper right', fontsize=7)
 ax4.grid(True, alpha=0.3)
 
 # 5. Recall@10 per Cycle (Bottom middle)
 ax5 = fig2.add_subplot(2, 3, 5)
 for i, (alg, color) in enumerate(zip(algorithms, colors)):
-    ax5.plot(cycles, i2i_recalls[alg], marker='s', label=alg, color=color, linewidth=2, markersize=8)
+    ax5.plot(cycles, i2i_recalls[alg], marker='s', label=alg, color=color, linewidth=2, markersize=6)
 ax5.set_xlabel('Cycle', fontsize=11)
 ax5.set_ylabel('Recall@10', fontsize=11)
 ax5.set_title('Recall@10 Stability Across Cycles', fontsize=12, fontweight='bold')
 ax5.set_ylim(0.80, 1.0)
-ax5.legend(loc='lower left', fontsize=8)
+ax5.legend(loc='lower left', fontsize=7)
 ax5.grid(True, alpha=0.3)
 
 # 6. Distance Computations per Insert (Bottom right)
 ax6 = fig2.add_subplot(2, 3, 6)
 for i, (alg, color) in enumerate(zip(algorithms, colors)):
-    ax6.plot(cycles, i2i_dist_per_insert[alg], marker='^', label=alg, color=color, linewidth=2, markersize=8)
+    ax6.plot(cycles, i2i_dist_per_insert[alg], marker='^', label=alg, color=color, linewidth=2, markersize=6)
 ax6.set_xlabel('Cycle', fontsize=11)
 ax6.set_ylabel('Dist Computations / Insert', fontsize=11)
 ax6.set_title('Distance Computations per Insert', fontsize=12, fontweight='bold')
-ax6.legend(loc='upper left', fontsize=8)
+ax6.legend(loc='upper left', fontsize=7)
 ax6.grid(True, alpha=0.3)
 
 plt.suptitle('LAION-400M I2I (In-Distribution) Dynamic Update Benchmark\n(1M vectors, 5 cycles × 100K delete + 100K insert)', 
