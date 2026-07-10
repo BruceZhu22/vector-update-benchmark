@@ -1,0 +1,189 @@
+# Algorithm Configuration for Vector Update Benchmark
+# Each algorithm has its specific parameters and build requirements
+
+algorithms:
+  - name: "diskann"
+    type: "diskann"
+    enabled: true
+    description: "Microsoft DiskANN with in-memory index"
+    parameters:
+      # Build parameters
+      R: "64"              # Max degree of graph
+      L: "128"             # Search list size during build
+      alpha: "1.2"         # Graph density parameter
+      num_threads: "8"     # Number of threads for building
+      
+      # Search parameters
+      search_L: "64"       # Search list size during query
+      beam_width: "4"      # Beam width for search
+      
+      # Memory parameters
+      memory_limit_gb: "8" # Memory limit in GB
+      
+    build_requirements:
+      cmake_flags: ["-DBUILD_DISKANN=ON"]
+      dependencies: ["mkl", "boost", "aio"]
+
+  - name: "diskann_fresh"
+    type: "diskann" 
+    enabled: true
+    description: "DiskANN with Fresh-DiskANN dynamic update features (included in DiskANN repo)"
+    parameters:
+      # Build parameters
+      R: "64"
+      L: "128" 
+      alpha: "1.2"
+      num_threads: "8"
+      
+      # Fresh-DiskANN specific parameters
+      enable_fresh_updates: "true"
+      update_buffer_size: "1000"
+      consolidation_threshold: "0.1"
+      
+      # Search parameters
+      search_L: "64"
+      beam_width: "4"
+      memory_limit_gb: "8"
+      
+    build_requirements:
+      cmake_flags: ["-DBUILD_DISKANN=ON", "-DENABLE_FRESH_UPDATES=ON"]
+      dependencies: ["mkl", "boost", "aio"]
+
+  - name: "mnru"
+    type: "mnru" 
+    enabled: true
+    description: "MN-RU (Mint) algorithm optimized for updates"
+    parameters:
+      # Graph parameters
+      M: "16"              # Max connections per element
+      efConstruction: "200" # Search depth during construction
+      efSearch: "50"       # Search depth during search
+      
+      # Update parameters
+      update_strategy: "repair"  # repair, rebuild, hybrid
+      repair_threshold: "0.05"   # When to repair vs rebuild
+      
+      # Memory parameters
+      memory_limit_gb: "8"
+      
+    build_requirements:
+      cmake_flags: ["-DBUILD_MNRU=ON"]  
+      dependencies: ["boost"]
+
+  - name: "wolverine"
+    type: "wolverine"
+    enabled: true
+    description: "Wolverine with HNSW and monotonic search path repair"
+    parameters:
+      # HNSW parameters
+      M: "16"
+      efConstruction: "200"
+      efSearch: "50"
+      ml: "1.0"            # Level generation parameter
+      
+      # Wolverine specific
+      repair_method: "monotonic"  # monotonic, greedy
+      path_length_limit: "100"    # Max path length for repair
+      
+      # Performance parameters
+      num_threads: "8"
+      
+    build_requirements:
+      cmake_flags: ["-DBUILD_WOLVERINE=ON"]
+      dependencies: []
+
+  - name: "cleann"
+    type: "cleann"
+    enabled: true
+    description: "CleANN algorithm (DiskANN variant with optimizations)"
+    parameters:
+      # Build parameters
+      R: "64"              # Max degree of graph
+      L: "100"             # Search list size during build
+      max_degree: "64"     # Maximum degree
+      alpha: "1.2"         # Graph density parameter
+      num_threads: "8"     # Number of threads for building
+      
+      # Dynamic indexing parameters
+      enable_tags: "true"  # Enable tags for dynamic updates
+      concurrent_updates: "true"  # Enable concurrent updates
+      
+      # Search parameters
+      search_L: "64"       # Search list size during query
+      beam_width: "4"      # Beam width for search
+      
+      # Memory parameters
+      memory_limit_gb: "8" # Memory limit in GB
+      
+    build_requirements:
+      cmake_flags: ["-DBUILD_CLEANN=ON"]
+      dependencies: ["mkl", "boost", "aio"]
+
+  - name: "smart_diskann"
+    type: "smart_diskann"
+    enabled: true
+    description: "Smart DiskANN adapter - automatically uses best available variant (CleANN or original DiskANN)"
+    parameters:
+      # Build parameters
+      R: "64"              # Max degree of graph
+      L: "100"             # Search list size during build
+      max_degree: "64"     # Maximum degree
+      
+      # Dynamic indexing parameters
+      enable_tags: "true"  # Enable tags for dynamic updates
+      concurrent_updates: "true"  # Enable concurrent updates
+      
+      # Search parameters
+      search_L: "64"       # Search list size during query
+      
+      # Memory parameters
+      memory_limit_gb: "8" # Memory limit in GB
+      
+    build_requirements:
+      cmake_flags: ["-DBUILD_CLEANN=ON"]  # Will use whatever is available
+      dependencies: ["mkl", "aio"]
+
+  - name: "hnsw"
+    type: "hnsw"
+    enabled: true
+    description: "Basic HNSW implementation using hnswlib"
+    parameters:
+      # HNSW core parameters
+      M: "16"              # Max connections per element
+      efConstruction: "200" # Search depth during construction
+      efSearch: "50"       # Search depth during search
+      max_elements: "1000000" # Maximum number of elements
+      
+      # Performance parameters
+      num_threads: "1"     # hnswlib is single-threaded for updates
+      
+    build_requirements:
+      cmake_flags: ["-DBUILD_HNSW=ON"]
+      dependencies: []
+
+  # Template for adding new algorithms
+  - name: "new_algorithm_template"
+    type: "custom"
+    enabled: false
+    description: "Template for adding new algorithms"
+    parameters:
+      # Add algorithm-specific parameters here
+      param1: "value1"
+      param2: "value2"
+      
+    build_requirements:
+      cmake_flags: ["-DBUILD_NEW_ALGORITHM=ON"]
+      dependencies: ["dependency1", "dependency2"]
+
+# Global build settings
+global_settings:
+  cmake_build_type: "Release"
+  default_num_threads: 8
+  default_memory_limit_gb: 8
+  enable_profiling: false
+  
+# Compiler settings
+compiler:
+  cxx_standard: 17
+  cxx_flags_release: "-O3 -DNDEBUG -march=native"
+  cxx_flags_debug: "-g -O0 -Wall -Wextra"

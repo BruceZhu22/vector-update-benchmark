@@ -1,0 +1,26 @@
+# Build
+build/
+build_*/
+
+# Datasets and results (downloaded / generated locally)
+datasets/*
+!datasets/.gitkeep
+results/*
+!results/.gitkeep
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+__pycache__/
+*.pyc
+*.log
+*.o
+*.a
+*.so
+*.bin
+*.fvecs
+*.bvecs
+*.ivecs
+*.hdf5
+nohup.out
