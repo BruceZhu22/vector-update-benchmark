@@ -43,3 +43,27 @@ paper/main.pdf
 
 # Local multi-variant build trees
 build_fair_*/
+
+# Ad-hoc local result dumps / scratch runners (do not commit)
+*_result*.txt
+*_test*.txt
+*_summary.txt
+*_nohup*.txt
+results_*/
+benchmark_results/
+*_retest*/
+run_*_test.sh
+run_*1m*.sh
+run_deep10m*.sh
+run_laion*.sh
+run_gist*.sh
+run_sift*.sh
+run_ood*.sh
+run_graph_stats*.sh
+monitor_*.sh
+nohup.out
+*.fbin
+vub0729/
+paper/
+"VUB (2)"/
+VUB-main/
