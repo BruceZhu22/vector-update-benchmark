@@ -1,282 +1,30 @@
-# Experiment Configuration for Vector Update Benchmark
+# Reference experiment names for the fair-10M protocol.
+# Preferred entry points: scripts/run_fair_multidataset.sh and tools/update_benchmark.
 
 experiments:
-  - name: "sift1m_dynamic_benchmark" 
-    description: "Comprehensive SIFT1M dynamic indexing benchmark - 1M initial build + 10 cycles of 50K deletions/insertions with search evaluation"
-    algorithms: ["cleann", "smart_diskann"]
-    datasets: ["sift1m"]
-    output_dir: "results/sift1m_dynamic"
-    num_runs: 1
-    measure_recall: true
-    
-    workloads:
-      - name: "dynamic_index_stress_test"
-        # Initial build phase
-        initial_dataset_size: 1000000
-        
-        # Dynamic operation cycles  
-        num_cycles: 10
-        delete_per_cycle: 50000
-        insert_per_cycle: 50000
-        batch_size: 1000
-        
-        # Search evaluation after each cycle
-        search_queries: 1000
-        k: 10
-        search_batch_size: 100
-        
-        # Interleave search during operations
-        interleave_search: true
-        search_frequency: 0.1  # Search after every 10% of operations
-        
-  - name: "cleann_vs_smart_diskann"
-    description: "Compare CleANN and Smart DiskANN adapters performance"
-    algorithms: ["cleann", "smart_diskann"]
-    datasets: ["sift"]
-    output_dir: "results/cleann_vs_smart_diskann"
-    num_runs: 2
-    measure_recall: true
-    
-    workloads:
-      - name: "mixed_operations"
-        num_updates: 800
-        num_queries: 100
-        batch_size: 50
-        insert_ratio: 0.5
-        update_ratio: 0.25
-        delete_ratio: 0.25
-        k: 10
-        interleave_search: true
-        search_ratio: 0.1
-        
-  - name: "smart_diskann_test"
-    description: "Test Smart DiskANN adapter with CleANN backend"
-    algorithms: ["smart_diskann"]
-    datasets: ["sift"]
-    output_dir: "results/smart_diskann_test"
-    num_runs: 1
-    measure_recall: true
-    
-    workloads:
-      - name: "mixed_operations"
-        num_updates: 800
-        num_queries: 100
-        batch_size: 50
-        insert_ratio: 0.5
-        update_ratio: 0.25
-        delete_ratio: 0.25
-        k: 10
-        interleave_search: true
-        search_ratio: 0.1
-  - name: "basic_update_performance"
-    description: "Basic comparison of update performance across algorithms"
-    algorithms: ["cleann", "mnru", "wolverine", "hnsw"]
-    datasets: ["sift1m"]
-    output_dir: "results/basic_update"
-    num_runs: 3
-    measure_recall: true
-    
-    workloads:
-      - name: "small_batch_mixed"
-        num_updates: 1000
-        num_queries: 1000  
-        batch_size: 1
-        insert_ratio: 0.3
-        update_ratio: 0.4
-        delete_ratio: 0.3
-        k: 10
-        interleave_search: true
-        search_ratio: 0.1
-        
-      - name: "medium_batch_update_heavy"
-        num_updates: 5000
-        num_queries: 2000
-        batch_size: 10
-        insert_ratio: 0.2
-        update_ratio: 0.6  
-        delete_ratio: 0.2
-        k: 10
-        interleave_search: true
-        search_ratio: 0.2
+  - name: "fair10m_insert"
+    description: "Insert 5M→10M with size-matched Init (--skip-scratch)"
+    modes: ["insert"]
+    base_size: 5000000
+    update_size: 5000000
+    epochs: 5
+    threads: 96
+    target_recall: 0.95
 
-  - name: "scalability_test"
-    description: "Test scalability with different dataset sizes"
-    algorithms: ["mnru", "wolverine"]
-    datasets: ["sift1m"]
-    output_dir: "results/scalability"
-    num_runs: 3
-    measure_recall: true
-    
-    workloads:
-      - name: "fixed_workload"
-        num_updates: 10000
-        num_queries: 5000
-        batch_size: 1
-        insert_ratio: 0.33
-        update_ratio: 0.34
-        delete_ratio: 0.33
-        k: 10
-        interleave_search: true
-        search_ratio: 0.15
+  - name: "fair10m_delete"
+    description: "Delete 10M→5M with size-matched Init (--skip-scratch)"
+    modes: ["delete"]
+    base_size: 5000000
+    update_size: 5000000
+    epochs: 5
+    threads: 96
+    target_recall: 0.95
 
-  - name: "batch_size_analysis"
-    description: "Analyze performance vs batch size"
-    algorithms: ["fresh_diskann", "mnru"]
-    datasets: ["sift1m"]
-    output_dir: "results/batch_analysis"
-    num_runs: 5
-    measure_recall: true
-    
-    workloads:
-      - name: "batch_1"
-        batch_size: 1
-        num_updates: 5000
-        insert_ratio: 0.5
-        update_ratio: 0.5
-        delete_ratio: 0.0
-        
-      - name: "batch_10"  
-        batch_size: 10
-        num_updates: 5000
-        insert_ratio: 0.5
-        update_ratio: 0.5
-        delete_ratio: 0.0
-        
-      - name: "batch_100"
-        batch_size: 100
-        num_updates: 5000
-        insert_ratio: 0.5
-        update_ratio: 0.5
-        delete_ratio: 0.0
-        
-      - name: "batch_1000"
-        batch_size: 1000
-        num_updates: 5000
-        insert_ratio: 0.5
-        update_ratio: 0.5
-        delete_ratio: 0.0
-
-  - name: "workload_pattern_analysis"
-    description: "Analyze different update patterns"
-    algorithms: ["fresh_diskann", "mnru", "wolverine"] 
-    datasets: ["sift1m"]
-    output_dir: "results/workload_patterns"
-    num_runs: 3
-    measure_recall: true
-    
-    workloads:
-      - name: "insert_only"
-        num_updates: 5000
-        insert_ratio: 1.0
-        update_ratio: 0.0
-        delete_ratio: 0.0
-        search_ratio: 0.1
-        
-      - name: "update_only" 
-        num_updates: 5000
-        insert_ratio: 0.0
-        update_ratio: 1.0
-        delete_ratio: 0.0
-        search_ratio: 0.1
-        
-      - name: "delete_heavy"
-        num_updates: 5000
-        insert_ratio: 0.2
-        update_ratio: 0.1
-        delete_ratio: 0.7
-        search_ratio: 0.1
-        
-      - name: "balanced_mix"
-        num_updates: 5000
-        insert_ratio: 0.33
-        update_ratio: 0.34
-        delete_ratio: 0.33
-        search_ratio: 0.1
-
-  - name: "memory_constrained"
-    description: "Test performance under memory constraints" 
-    algorithms: ["diskann", "fresh_diskann"]
-    datasets: ["sift1m", "gist1m"]
-    output_dir: "results/memory_constrained"
-    num_runs: 3
-    measure_recall: true
-    
-    memory_limits: ["2GB", "4GB", "8GB"]
-    
-    workloads:
-      - name: "standard_workload"
-        num_updates: 3000
-        num_queries: 2000
-        batch_size: 1
-        insert_ratio: 0.33
-        update_ratio: 0.34
-        delete_ratio: 0.33
-        k: 10
-        search_ratio: 0.1
-
-  - name: "sift1m_insert_delete_performance"
-    description: "SIFT 1M insert 10K + delete 10K performance test (repeat 10 times)"
-    algorithms: ["mnru", "wolverine"]
-    datasets: ["sift1m"]
-    output_dir: "results/sift1m_insert_delete"
-    num_runs: 10
-    measure_recall: true
-    
-    workloads:
-      - name: "insert_delete_10k"
-        num_updates: 20000      # 10k inserts + 10k deletes
-        num_queries: 1000       # Some queries to test search performance
-        batch_size: 1           # Individual operations
-        insert_ratio: 0.5       # 50% inserts (10k)
-        update_ratio: 0.0       # No updates
-        delete_ratio: 0.5       # 50% deletes (10k)
-        k: 10                   # Top-10 search
-        interleave_search: true
-        search_ratio: 0.05      # 5% of operations are searches
-        
-      - name: "batch_insert_delete_100"
-        num_updates: 20000      # Same total operations
-        num_queries: 1000
-        batch_size: 100         # Batch operations (100 at a time)
-        insert_ratio: 0.5
-        update_ratio: 0.0
-        delete_ratio: 0.5
-        k: 10
-        interleave_search: true
-        search_ratio: 0.05
-        
-      - name: "batch_insert_delete_1000"
-        num_updates: 20000      # Same total operations  
-        num_queries: 1000
-        batch_size: 1000        # Large batch operations
-        insert_ratio: 0.5
-        update_ratio: 0.0
-        delete_ratio: 0.5
-        k: 10
-        interleave_search: true
-        search_ratio: 0.05
-
-# Global experiment settings
-global_settings:
-  timeout_minutes: 60        # Max time per experiment
-  memory_limit_gb: 16        # Default memory limit
-  enable_profiling: false    # Enable detailed profiling
-  save_intermediate: true    # Save intermediate results
-  
-# Output configuration
-output:
-  formats: ["csv", "json"]   # Output formats
-  generate_plots: true       # Auto-generate plots
-  plot_formats: ["png", "pdf"]
-  
-# Statistical analysis
-statistics:
-  confidence_interval: 0.95
-  outlier_detection: true
-  significance_test: "t-test" # t-test, wilcoxon, etc.
-  
-# Performance thresholds for alerts
-thresholds:
-  max_update_latency_ms: 1000
-  min_throughput_ops_per_sec: 100
-  min_recall_at_10: 0.8
+  - name: "fair10m_mixed"
+    description: "Mixed sliding window at ~7.5M"
+    modes: ["mixed"]
+    base_size: 7500000
+    update_size: 2500000
+    epochs: 5
+    threads: 96
+    target_recall: 0.95

@@ -1,13 +1,16 @@
 #include "ipdiskann_adapter.hpp"
 #include <iostream>
 #include <fstream>
+#include <unistd.h>
+#include <sys/stat.h>
 
 namespace vub {
 
 IPDiskANNAdapter::IPDiskANNAdapter() 
     : dimension_(0)
     , max_points_(1000000)
-    , L_(100)
+    , build_L_(200)
+    , search_L_(100)
     , max_degree_(64)
     , alpha_(1.2f)
     , enable_tags_(true)
@@ -25,8 +28,12 @@ void IPDiskANNAdapter::set_parameters(const std::unordered_map<std::string, std:
     for (const auto& param : params) {
         if (param.first == "max_points") {
             max_points_ = std::stoull(param.second);
-        } else if (param.first == "L" || param.first == "ef_search" || param.first == "search_L") {
-            L_ = std::stoull(param.second);
+        } else if (param.first == "build_L" || param.first == "L_build" ||
+                   param.first == "ef_construction") {
+            build_L_ = std::stoull(param.second);
+        } else if (param.first == "L" || param.first == "ef_search" ||
+                   param.first == "search_L") {
+            search_L_ = std::stoull(param.second);
         } else if (param.first == "max_degree" || param.first == "R") {
             max_degree_ = std::stoull(param.second);
         } else if (param.first == "alpha") {
@@ -75,7 +82,7 @@ void IPDiskANNAdapter::initialize_index() {
             std::cout << "IP-DiskANN: Index initialized with dimension=" << dimension_ 
                       << ", max_points=" << max_points_ 
                       << ", R=" << max_degree_ 
-                      << ", L=" << L_ << std::endl;
+                      << ", build_L=" << build_L_ << ", search_L=" << search_L_ << std::endl;
                       
         } catch (const std::exception& e) {
             throw std::runtime_error("Failed to initialize IP-DiskANN index: " + std::string(e.what()));
@@ -94,13 +101,10 @@ void IPDiskANNAdapter::build_index(const Dataset& dataset) {
     size_t dataset_size = dataset.size();
     if (dataset_size <= 10000) {
         max_points_ = dataset_size + 5000;
-        L_ = 100;
-        max_degree_ = 32;
-        std::cout << "IP-DiskANN: Auto-adjusted parameters for small dataset (" << dataset_size << " vectors)\n";
+        std::cout << "IP-DiskANN: Auto-adjusted max_points for small dataset ("
+                  << dataset_size << " vectors)\n";
     } else if (dataset_size < 100000) {
-        max_points_ = dataset_size * 2;
-        L_ = 100;
-        max_degree_ = 64;
+        max_points_ = std::max(max_points_, dataset_size * 2);
     } else {
         if (max_points_ <= dataset_size) {
             max_points_ = static_cast<size_t>(dataset_size * 1.5);
@@ -126,10 +130,12 @@ void IPDiskANNAdapter::build_index(const Dataset& dataset) {
         }
         
         // Save data to temporary file for build
-        std::string temp_file = "/tmp/ipdiskann_build_data.bin";
+        ::mkdir("/tmp/vub_build_tmp", 0755);
+        std::string temp_file = std::string("/tmp/vub_build_tmp/ipdiskann_build_")
+            + std::to_string(::getpid()) + ".bin";
         std::ofstream out(temp_file, std::ios::binary);
         if (!out) {
-            throw std::runtime_error("Cannot create temporary data file");
+            throw std::runtime_error("Cannot create temporary data file: " + temp_file);
         }
         
         // Write header: num_points, dimension
@@ -144,8 +150,8 @@ void IPDiskANNAdapter::build_index(const Dataset& dataset) {
         // Build parameters - IP-DiskANN requires R, L, C, alpha, num_threads, saturate_graph, num_rnds
         diskann::Parameters params;
         params.Set<unsigned>("R", static_cast<unsigned>(max_degree_));
-        params.Set<unsigned>("L", static_cast<unsigned>(L_));
-        params.Set<unsigned>("C", static_cast<unsigned>(max_degree_));  // C = maxc, typically same as R
+        params.Set<unsigned>("L", static_cast<unsigned>(build_L_));
+        params.Set<unsigned>("C", 750);  // match official DiskANN/Greator tools (not C=R)
         params.Set<float>("alpha", alpha_);
         params.Set<unsigned>("num_threads", static_cast<unsigned>(num_threads_));
         params.Set<bool>("saturate_graph", false);  // Don't saturate graph for faster build
@@ -172,10 +178,18 @@ void IPDiskANNAdapter::build_index(const Dataset& dataset) {
     }
 }
 
+void IPDiskANNAdapter::prepare_load(size_t dimension) {
+    dimension_ = dimension;
+    initialize_index();
+}
+
 void IPDiskANNAdapter::load_index(const std::string& filename) {
     try {
         if (index_) {
             index_->load(filename.c_str());
+            index_->enable_delete();
+            std::cout << "IP-DiskANN: Loaded index from " << filename
+                      << " (points=" << index_->get_num_points() << ")\n";
         } else {
             throw std::runtime_error("Index not initialized");
         }
@@ -209,8 +223,8 @@ void IPDiskANNAdapter::insert_vector(const Vector& vector, size_t id) {
         // Create parameters for insert
         diskann::Parameters params;
         params.Set<unsigned>("R", static_cast<unsigned>(max_degree_));
-        params.Set<unsigned>("L", static_cast<unsigned>(L_));
-        params.Set<unsigned>("C", static_cast<unsigned>(max_degree_));
+        params.Set<unsigned>("L", static_cast<unsigned>(build_L_));
+        params.Set<unsigned>("C", 750);
         params.Set<float>("alpha", alpha_);
         
         index_->insert_point(data.data(), params, static_cast<uint32_t>(id));
@@ -241,8 +255,8 @@ void IPDiskANNAdapter::update_vector(size_t id, const Vector& new_vector) {
         
         diskann::Parameters params;
         params.Set<unsigned>("R", static_cast<unsigned>(max_degree_));
-        params.Set<unsigned>("L", static_cast<unsigned>(L_));
-        params.Set<unsigned>("C", static_cast<unsigned>(max_degree_));
+        params.Set<unsigned>("L", static_cast<unsigned>(build_L_));
+        params.Set<unsigned>("C", 750);
         params.Set<float>("alpha", alpha_);
         
         index_->insert_point(data.data(), params, static_cast<uint32_t>(id));
@@ -304,8 +318,8 @@ void IPDiskANNAdapter::batch_delete(const std::vector<size_t>& ids) {
         // Consolidate deletes - repairs the graph
         diskann::Parameters params;
         params.Set<unsigned>("R", static_cast<unsigned>(max_degree_));
-        params.Set<unsigned>("L", static_cast<unsigned>(L_));
-        params.Set<unsigned>("C", static_cast<unsigned>(max_degree_));
+        params.Set<unsigned>("L", static_cast<unsigned>(build_L_));
+        params.Set<unsigned>("C", 750);
         params.Set<float>("alpha", alpha_);
         
         index_->consolidate(params);
@@ -362,7 +376,7 @@ SearchResult IPDiskANNAdapter::search(const Vector& query, size_t k) {
         
         // Use search_with_tags to get proper external IDs
         size_t num_results = index_->search_with_tags(
-            query_data, k, static_cast<uint32_t>(L_), 
+            query_data, k, static_cast<uint32_t>(search_L_), 
             tags.data(), distances.data());
         
         // Convert results

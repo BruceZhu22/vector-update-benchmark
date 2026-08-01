@@ -25,6 +25,8 @@ public:
     void build_index(const Dataset& dataset) override;
     void load_index(const std::string& filename) override;
     void save_index(const std::string& filename) override;
+    void prepare_load(size_t dimension);  // allocate empty index shell before load_index
+
     
     // Update operations
     void insert_vector(const Vector& vector, size_t id) override;
@@ -50,6 +52,9 @@ public:
     bool supports_update() const override { return true; }
     bool supports_delete() const override { return true; }
     bool supports_batch_operations() const override { return true; }
+
+    // Must update search_L_ used by search(); base default is a no-op.
+    void set_ef_search(size_t ef) override { search_L_ = ef; }
     
 private:
     // DiskANN specific members
@@ -62,6 +67,7 @@ private:
     size_t build_L_;  // Build parameter L
     size_t search_L_; // Search parameter L
     float alpha_;     // Alpha parameter
+    size_t num_threads_ = 96;  // build / insert OpenMP threads (official default: all cores)
     
     // Metrics tracking
     UpdateMetrics metrics_;

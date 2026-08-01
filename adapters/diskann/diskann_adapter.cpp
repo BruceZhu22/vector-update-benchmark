@@ -9,7 +9,7 @@ DiskANNAdapter::DiskANNAdapter()
     : dimension_(0)
     , max_points_(1000000)
     , build_R_(64)
-    , build_L_(100)
+    , build_L_(200)
     , search_L_(100)
     , alpha_(1.2f)
     , operation_count_(0) {
@@ -32,6 +32,8 @@ void DiskANNAdapter::set_parameters(const std::unordered_map<std::string, std::s
             search_L_ = std::stoull(param.second);
         } else if (param.first == "alpha") {
             alpha_ = std::stof(param.second);
+        } else if (param.first == "num_threads" || param.first == "threads") {
+            num_threads_ = std::max<size_t>(1, std::stoull(param.second));
         }
     }
 }
@@ -46,15 +48,15 @@ void DiskANNAdapter::initialize_index() {
             );
             wp_builder.with_alpha(alpha_)
                      .with_saturate_graph(false)
-                     .with_max_occlusion_size(500)
-                     .with_num_threads(4);
+                     .with_max_occlusion_size(750)  // match official C=750
+                     .with_num_threads(static_cast<uint32_t>(num_threads_));
             
             auto wp = wp_builder.build();
             auto wp_ptr = std::make_shared<diskann::IndexWriteParameters>(wp);
 
             auto sp_ptr = std::make_shared<diskann::IndexSearchParams>(
                 static_cast<uint32_t>(search_L_),
-                4  // num_search_threads
+                static_cast<uint32_t>(num_threads_)
             );
 
             // Create dynamic index with tags enabled (like CleANN)
@@ -85,33 +87,17 @@ void DiskANNAdapter::build_index(const Dataset& dataset) {
     
     dimension_ = dataset.dimension();
     
-    // Auto-adjust parameters based on dataset size
+    // Only adjust capacity — do NOT clobber build_L/R/alpha from set_parameters
     size_t dataset_size = dataset.size();
-    
     if (dataset_size <= 10000) {
-        // Very small dataset: use parameters matching CleANN success
-        max_points_ = dataset_size + 5000;
-        build_R_ = 32;     // R = 32 (same as CleANN)
-        build_L_ = 100;    // L = 100, ensure L >= k
-        alpha_ = 1.2f;     // alpha = 1.2 (same as CleANN)
-        std::cout << "DiskANN: Auto-adjusted parameters for small dataset (" << dataset_size << " vectors)\n";
-        std::cout << "  - max_points: " << max_points_ << "\n";
-        std::cout << "  - build_R: " << build_R_ << "\n";
-        std::cout << "  - build_L: " << build_L_ << "\n";
-        std::cout << "  - alpha: " << alpha_ << "\n";
-    } else if (dataset_size < 50000) {
-        // Small dataset: use smaller parameters
-        max_points_ = dataset_size * 2;
-        build_R_ = 32;
-        build_L_ = 50;
-        alpha_ = 1.2f;
-    } else if (dataset_size < 200000) {
-        // Medium dataset
-        max_points_ = dataset_size * 2;
-        build_R_ = 48;
-        build_L_ = 75;
-        alpha_ = 1.2f;
+        max_points_ = std::max(max_points_, dataset_size + 5000);
+        std::cout << "DiskANN: Auto-adjusted max_points for small dataset ("
+                  << dataset_size << " vectors)\n";
+    } else if (max_points_ <= dataset_size) {
+        max_points_ = static_cast<size_t>(dataset_size * 1.5);
     }
+    std::cout << "DiskANN: build_L=" << build_L_ << " search_L=" << search_L_
+              << " R=" << build_R_ << " max_points=" << max_points_ << "\n";
     
     initialize_index();
     
@@ -127,7 +113,8 @@ void DiskANNAdapter::build_index(const Dataset& dataset) {
         for (size_t i = 0; i < dataset.size(); ++i) {
             const auto& vec_data = dataset[i].data();
             data_flat.insert(data_flat.end(), vec_data.begin(), vec_data.end());
-            tags.push_back(static_cast<uint32_t>(i)); // Tags match vector IDs (0-based)
+            // DiskANN forbids tag=0 (reserved); use 1-based tags like official tools
+            tags.push_back(static_cast<uint32_t>(i + 1));
         }
         
         // Build the index using batch build
@@ -154,6 +141,11 @@ void DiskANNAdapter::build_index(const Dataset& dataset) {
     }
 }
 
+void DiskANNAdapter::prepare_load(size_t dimension) {
+    dimension_ = dimension;
+    initialize_index();
+}
+
 void DiskANNAdapter::load_index(const std::string& filename) {
     try {
         if (index_) {
@@ -169,15 +161,12 @@ void DiskANNAdapter::load_index(const std::string& filename) {
 }
 
 void DiskANNAdapter::save_index(const std::string& filename) {
-    try {
-        if (index_) {
-            index_->save(filename.c_str());
-        } else {
-            throw std::runtime_error("Index not built");
-        }
-    } catch (const std::exception& e) {
-        throw std::runtime_error("DiskANN save failed: " + std::string(e.what()));
-    }
+    // DiskANN Index::save() can abort with "*** buffer overflow detected ***"
+    // on large dynamic tagged indexes (seen at LAION-10M). Skip save rather than
+    // crash — build/delete/search still work in-process without load/save.
+    std::cerr << "DiskANN: save_index skipped (known unstable on large indexes): "
+              << filename << "\n";
+    (void)filename;
 }
 
 void DiskANNAdapter::insert_vector(const Vector& vector, size_t id) {
@@ -189,8 +178,12 @@ void DiskANNAdapter::insert_vector(const Vector& vector, size_t id) {
     
     try {
         auto data = vector_to_diskann_format(vector);
-        // For DiskANN, we need to use the streaming insert API
-        index_->insert_point(data.data(), static_cast<uint32_t>(id));
+        // DiskANN forbids tag=0; external id i ↔ internal tag i+1
+        int rc = index_->insert_point(data.data(), static_cast<uint32_t>(id + 1));
+        if (rc != 0) {
+            throw std::runtime_error("insert_point failed rc=" + std::to_string(rc) +
+                                     " for id=" + std::to_string(id));
+        }
         
         auto end_time = std::chrono::high_resolution_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
@@ -211,10 +204,13 @@ void DiskANNAdapter::update_vector(size_t id, const Vector& new_vector) {
     auto start_time = std::chrono::high_resolution_clock::now();
     
     try {
-        // For DiskANN, update is delete + insert
-        index_->lazy_delete(static_cast<uint32_t>(id));
+        // For DiskANN, update is delete + insert (1-based tags)
+        index_->lazy_delete(static_cast<uint32_t>(id + 1));
         auto data = vector_to_diskann_format(new_vector);
-        index_->insert_point(data.data(), static_cast<uint32_t>(id));
+        int rc = index_->insert_point(data.data(), static_cast<uint32_t>(id + 1));
+        if (rc != 0) {
+            throw std::runtime_error("update insert_point failed rc=" + std::to_string(rc));
+        }
         
         auto end_time = std::chrono::high_resolution_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
@@ -236,7 +232,7 @@ void DiskANNAdapter::delete_vector(size_t id) {
     
     try {
         // DiskANN delete operation
-        index_->lazy_delete(static_cast<uint32_t>(id));
+        index_->lazy_delete(static_cast<uint32_t>(id + 1));
         
         auto end_time = std::chrono::high_resolution_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time);
@@ -264,7 +260,7 @@ void DiskANNAdapter::batch_update(const std::vector<UpdateOperation>& operations
             case UpdateType::DELETE:
                 // Just mark as deleted, we'll consolidate at the end
                 if (index_) {
-                    index_->lazy_delete(static_cast<uint32_t>(op.vector_id));
+                    index_->lazy_delete(static_cast<uint32_t>(op.vector_id + 1));
                     delete_ids.push_back(op.vector_id);
                 }
                 break;
@@ -278,18 +274,15 @@ void DiskANNAdapter::batch_update(const std::vector<UpdateOperation>& operations
     if (!delete_ids.empty() && index_) {
         try {
             // Create parameters for consolidation
+            // Use build_L_ for repair/insert budget — never the tuned search_L_
             diskann::IndexWriteParametersBuilder wp_builder(
-                static_cast<uint32_t>(search_L_),    // search_list_size (L)
-                static_cast<uint32_t>(search_L_),    // insert_list_size
-                static_cast<uint32_t>(build_R_),     // max_degree (R)
-                10, 30, 60, 80,  // bridge parameters (not used for consolidate)
-                0.1f,  // bridge_prob
-                static_cast<uint32_t>(build_R_ * 0.75)  // cleaning_threshold
+                static_cast<uint32_t>(build_L_),
+                static_cast<uint32_t>(build_R_)
             );
             wp_builder.with_alpha(alpha_)
                      .with_saturate_graph(false)
-                     .with_max_occlusion_size(500)
-                     .with_num_threads(4);
+                     .with_max_occlusion_size(750)  // match official C=750
+                     .with_num_threads(static_cast<uint32_t>(num_threads_));
             auto wp = wp_builder.build();
             
             // Consolidate deletes - this repairs the graph by reconnecting neighbors
@@ -313,26 +306,22 @@ void DiskANNAdapter::batch_delete(const std::vector<size_t>& ids) {
     try {
         // First, mark all vectors as deleted
         for (size_t id : ids) {
-            index_->lazy_delete(static_cast<uint32_t>(id));
+            index_->lazy_delete(static_cast<uint32_t>(id + 1));
         }
         
         // =====================================================================
         // CRITICAL: Call consolidate_deletes to repair graph after deletions
         // Without this, deleted nodes remain in the graph and recall drops!
         // =====================================================================
-        // Create parameters for consolidation
+        // Use build_L_ for repair/insert budget — never the tuned search_L_
         diskann::IndexWriteParametersBuilder wp_builder(
-            static_cast<uint32_t>(search_L_),    // search_list_size (L)
-            static_cast<uint32_t>(search_L_),    // insert_list_size
-            static_cast<uint32_t>(build_R_),     // max_degree (R)
-            10, 30, 60, 80,  // bridge parameters (not used for consolidate)
-            0.1f,  // bridge_prob
-            static_cast<uint32_t>(build_R_ * 0.75)  // cleaning_threshold
+            static_cast<uint32_t>(build_L_),
+            static_cast<uint32_t>(build_R_)
         );
         wp_builder.with_alpha(alpha_)
                  .with_saturate_graph(false)
-                 .with_max_occlusion_size(500)
-                 .with_num_threads(4);
+                 .with_max_occlusion_size(750)
+                 .with_num_threads(static_cast<uint32_t>(num_threads_));
         auto wp = wp_builder.build();
         
         // Consolidate deletes - this repairs the graph by reconnecting neighbors
@@ -363,19 +352,20 @@ SearchResult DiskANNAdapter::search(const Vector& query, size_t k) {
     try {
         auto query_data = vector_to_diskann_format(query);
         
-        // Prepare result containers
-        std::vector<uint32_t> indices(k);
+        // search_with_tags requires res_vectors buffer (DiskANN v2 API)
+        std::vector<uint32_t> tags(k);
         std::vector<float> distances(k);
+        std::vector<float*> res_vectors;
+        size_t num_results = index_->search_with_tags(
+            query_data.data(), k, static_cast<uint32_t>(search_L_),
+            tags.data(), distances.data(), res_vectors);
         
-        // Perform search
-        index_->search(query_data.data(), k, search_L_, indices.data(), distances.data());
-        
-        // Convert results
-        result.neighbors.reserve(k);
-        result.distances.reserve(k);
-        
-        for (size_t i = 0; i < k; ++i) {
-            result.neighbors.push_back(static_cast<size_t>(indices[i]));
+        result.neighbors.reserve(num_results);
+        result.distances.reserve(num_results);
+        for (size_t i = 0; i < num_results; ++i) {
+            // Convert 1-based DiskANN tag back to 0-based external id
+            if (tags[i] == 0) continue;
+            result.neighbors.push_back(static_cast<size_t>(tags[i] - 1));
             result.distances.push_back(distances[i]);
         }
         
@@ -471,15 +461,8 @@ std::vector<float> DiskANNAdapter::vector_to_diskann_format(const Vector& vec) {
     return vec.data(); // Direct copy for now
 }
 
-// NOTE: DiskANN and CleANN share the same codebase and cannot be linked together
-// due to symbol conflicts. CleANN is an improved concurrent version of DiskANN.
-// We register CleANN implementation under the "diskann" name to avoid conflicts
-// while providing the same DiskANN-based functionality.
-//
-// If you need the original DiskANN implementation, please disable CleANN in CMake
-// and rebuild. For most use cases, CleANN (which is based on DiskANN) is recommended.
-
-// DO NOT register DiskANNAdapter - it conflicts with CleANN
-// REGISTER_ADAPTER("diskann", DiskANNAdapter);
+// Register original DiskANN when built as DISKANN_VARIANT=original
+// (mutually exclusive with CleANN/Greator/IP/LM in the same binary).
+REGISTER_ADAPTER("diskann", DiskANNAdapter);
 
 } // namespace vub

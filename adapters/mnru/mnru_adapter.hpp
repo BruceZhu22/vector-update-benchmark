@@ -93,6 +93,7 @@ private:
     size_t M_ = 16;              // Max connections per node
     size_t ef_construction_ = 200; // Size of dynamic candidate list during construction
     size_t ef_search_ = 50;      // Size of dynamic candidate list during search
+    size_t num_threads_ = 96;    // OpenMP threads for build (honors --threads)
     std::string metric_type_ = "L2";  // Distance metric: "L2" or "IP" (inner product/MIPS)
     
     // Metrics tracking

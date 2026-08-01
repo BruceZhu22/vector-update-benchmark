@@ -30,6 +30,8 @@ public:
     void build_index(const Dataset& dataset) override;
     void load_index(const std::string& filename) override;
     void save_index(const std::string& filename) override;
+    // Create empty dynamic index shell so load_index() can populate it
+    void prepare_load(size_t dimension);
     
     // Update operations
     void insert_vector(const Vector& vector, size_t id) override;
@@ -55,8 +57,8 @@ public:
     bool supports_batch_operations() const override { return true; }
     
     // Greator specific: Set ef_search for recall tuning
-    void set_ef_search(size_t ef) override { L_ = ef; }
-    
+    void set_ef_search(size_t ef) override { search_L_ = ef; }
+
     // Distance computation tracking
     long get_distance_computations() const;
     void reset_distance_computations();
@@ -68,7 +70,8 @@ private:
     // Configuration parameters
     size_t dimension_;
     size_t max_points_;
-    size_t L_;                  // Search list size parameter
+    size_t build_L_;            // Construction / insert / consolidate L (fixed)
+    size_t search_L_;           // Search L (tuned via set_ef_search)
     size_t max_degree_;         // Maximum degree of nodes in graph (R)
     float alpha_;               // Graph density parameter
     bool enable_tags_;          // Enable tags for dynamic indexing

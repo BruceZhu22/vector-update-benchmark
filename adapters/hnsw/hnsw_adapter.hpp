@@ -3,6 +3,7 @@
 #include "vector_index_adapter.hpp"
 #include "../../algorithms/hnswlib/hnswlib/hnswlib.h"
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 
 namespace vub {
@@ -64,12 +65,14 @@ private:
     size_t ef_search_ = 50;           // Size of the dynamic candidate list for search
     size_t max_elements_ = 1000000;   // Maximum number of elements
     size_t dimension_ = 128;          // Vector dimension
+    size_t num_threads_ = 96;         // OpenMP threads for build (honors --threads)
     std::string metric_type_ = "L2";  // Distance metric: "L2" or "IP" (inner product/MIPS)
     
     // ID mapping for deletion support
     std::unordered_map<size_t, size_t> id_to_internal_;  // external_id -> internal_id
     std::unordered_map<size_t, size_t> internal_to_id_;  // internal_id -> external_id
     size_t next_internal_id_ = 0;
+    mutable std::mutex id_mutex_;  // protects maps + next_internal_id_ for parallel inserts
     
     UpdateMetrics metrics_;
 };

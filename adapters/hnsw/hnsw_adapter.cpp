@@ -25,6 +25,8 @@ void HNSWAdapter::set_parameters(const std::unordered_map<std::string, std::stri
             ef_search_ = std::stoul(value);
         } else if (key == "max_elements") {
             max_elements_ = std::stoul(value);
+        } else if (key == "num_threads" || key == "threads") {
+            num_threads_ = std::max<size_t>(1, std::stoul(value));
         } else if (key == "metric" || key == "metric_type") {
             metric_type_ = value;  // "L2" or "IP"
         }
@@ -62,8 +64,8 @@ void HNSWAdapter::build_index(const Dataset& dataset) {
         internal_to_id_[0] = 0;
     }
     
-    // Add remaining vectors in parallel
-    #pragma omp parallel for schedule(dynamic) num_threads(96)
+    // Add remaining vectors in parallel (honor --threads via num_threads_)
+    #pragma omp parallel for schedule(dynamic) num_threads(num_threads_)
     for (size_t i = 1; i < dataset_size; ++i) {
         const auto& vector = dataset[i];
         index_->addPoint(vector.raw_data(), i);
@@ -88,6 +90,21 @@ void HNSWAdapter::load_index(const std::string& filename) {
     }
     
     index_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(space_.get(), filename);
+
+    // Rebuild id maps from hnswlib label table (save/load does not persist our maps).
+    // Our build/insert always uses external_id as the hnswlib label.
+    id_to_internal_.clear();
+    internal_to_id_.clear();
+    next_internal_id_ = 0;
+    for (const auto& kv : index_->label_lookup_) {
+        size_t label = static_cast<size_t>(kv.first);
+        size_t internal = static_cast<size_t>(kv.second);
+        id_to_internal_[label] = internal;
+        internal_to_id_[internal] = label;
+        if (label + 1 > next_internal_id_) next_internal_id_ = label + 1;
+    }
+    std::cout << "HNSW: Loaded " << filename << " with " << id_to_internal_.size()
+              << " labels\n";
 }
 
 void HNSWAdapter::save_index(const std::string& filename) {
@@ -108,12 +125,15 @@ void HNSWAdapter::insert_vector(const Vector& vector, size_t id) {
         throw std::runtime_error("Vector dimension mismatch");
     }
     
-    // Map external ID to internal ID
-    size_t internal_id = next_internal_id_++;
-    id_to_internal_[id] = internal_id;
-    internal_to_id_[internal_id] = id;
-    
-    // Add to index
+    // Use external id as hnswlib label (same as build). Thread-safe:
+    // map updates under mutex; addPoint is concurrent-safe in hnswlib.
+    size_t internal_id = id;
+    {
+        std::lock_guard<std::mutex> lock(id_mutex_);
+        id_to_internal_[id] = internal_id;
+        internal_to_id_[internal_id] = id;
+        if (id + 1 > next_internal_id_) next_internal_id_ = id + 1;
+    }
     index_->addPoint(vector.raw_data(), internal_id);
     
     auto end = std::chrono::high_resolution_clock::now();
@@ -225,22 +245,17 @@ SearchResult HNSWAdapter::search(const Vector& query, size_t k) {
     // Set search parameters
     index_->setEf(ef_search_);
     
-    // Perform search
+    // Perform search — hnswlib returns external labels (what we passed to addPoint)
     auto result = index_->searchKnn(query.raw_data(), k);
     
-    // Convert internal IDs back to external IDs
     std::vector<size_t> neighbors;
     std::vector<float> distances;
     
     while (!result.empty()) {
-        auto [dist, internal_id] = result.top();
+        auto [dist, label] = result.top();
         result.pop();
-        
-        auto it = internal_to_id_.find(internal_id);
-        if (it != internal_to_id_.end()) {
-            neighbors.insert(neighbors.begin(), it->second);  // Reverse order (closest first)
-            distances.insert(distances.begin(), dist);
-        }
+        neighbors.insert(neighbors.begin(), static_cast<size_t>(label));
+        distances.insert(distances.begin(), dist);
     }
     
     auto end = std::chrono::high_resolution_clock::now();

@@ -8,13 +8,15 @@
 #include <algorithm>
 #include <omp.h>
 
-// Include the MN-RU hnswlib_method7 directly (no namespace wrapping)
-// This works because mnru_adapter.cpp is compiled as a separate translation unit
+// Isolate MN-RU's hnswlib_method7 from vanilla HNSW / Wolverine (same symbol
+// names under namespace hnswlib). Without this, ODR merges mismatched
+// HierarchicalNSW layouts and markDelete hits system_error(Invalid argument).
+#define hnswlib mnru_hnswlib
 #include "hnswlib/hnswlib.h"
 
 namespace vub {
 
-// Cast helpers - using hnswlib types directly
+// Cast helpers — hnswlib macro expands to mnru_hnswlib
 #define MNRU_INDEX() (static_cast<hnswlib::HierarchicalNSW<float>*>(index_ptr_))
 
 MNRUAdapter::MNRUAdapter() 
@@ -53,6 +55,8 @@ void MNRUAdapter::set_parameters(const std::unordered_map<std::string, std::stri
             ef_search_ = std::stoul(value);
         } else if (key == "max_elements") {
             max_elements_ = std::stoul(value);
+        } else if (key == "num_threads" || key == "threads") {
+            num_threads_ = std::max<size_t>(1, std::stoul(value));
         } else if (key == "metric" || key == "metric_type") {
             metric_type_ = value;  // "L2" or "IP"
         }
@@ -69,9 +73,10 @@ void MNRUAdapter::build_index(const Dataset& dataset) {
     dimension_ = dataset.dimension();
     size_t dataset_size = dataset.size();
     
-    // Ensure we have enough capacity for future insertions (at least 10x initial size)
-    // This is critical for dynamic benchmarks that insert many new vectors
-    max_elements_ = std::max(max_elements_, dataset_size * 10);
+    // Respect harness-preset capacity (e.g. total_n+headroom). Only raise if too small.
+    // Do NOT multiply by 10: that allocates link_list_locks_[10N] and can break deletes
+    // with system_error(Invalid argument) on large indexes.
+    max_elements_ = std::max(max_elements_, dataset_size);
     
     // Create space based on metric type
     bool use_ip = (metric_type_ == "IP" || metric_type_ == "ip" || 
@@ -109,8 +114,8 @@ void MNRUAdapter::build_index(const Dataset& dataset) {
         MNRU_INDEX()->addPoint(dataset[0].raw_data(), 0);
     }
     
-    // Add remaining vectors in parallel
-    #pragma omp parallel for schedule(dynamic) num_threads(96)
+    // Add remaining vectors in parallel (honor --threads via num_threads_)
+    #pragma omp parallel for schedule(dynamic) num_threads(num_threads_)
     for (size_t i = 1; i < dataset_size; ++i) {
         const auto& vec = dataset[i];
         MNRU_INDEX()->addPoint(vec.raw_data(), i);

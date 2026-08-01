@@ -1,116 +1,145 @@
-# Vector Update Performance Benchmark
+# Vector Update Benchmark
 
-A comprehensive benchmarking framework for evaluating vector update performance across different approximate nearest neighbor (ANN) algorithms.
+Code for evaluating dynamic proximity-graph indexes for approximate nearest neighbor search (ANNS) under a **fair 10M** update protocol.
 
-## Overview
+Algorithms: HNSW-Dynamic, MN-RU, Wolverine, Greator, CleANN, IP-DiskANN, LM-DiskANN, FreshDiskANN.
 
-This repository provides a unified framework for comparing the performance of various ANN algorithms in dynamic scenarios with vector updates, insertions, and deletions. The framework is designed to be highly extensible, allowing easy addition of new algorithms and benchmarks.
+| Suite | Dim | Workloads |
+|-------|-----|-----------|
+| SIFT-10M | 128 | insert \(5{\to}10\)M, delete \(10{\to}5\)M, mixed \({\approx}7.5\)M |
+| text2image | 200 | same |
+| MS MARCO (wiki) | 1024 | same |
+| LAION-I2I / LAION-OOD | 512 | same (OOD = T2I queries on the same base) |
 
-## Supported Algorithms
+Datasets, indexes, and result dumps are **not** shipped. Prepare embeddings locally, then run the harness below.
 
-- **DiskANN**: Microsoft's scalable ANN algorithm with Fresh-DiskANN updates (included in `algorithms/diskann/`)
-- **MN-RU (Mint)**: Optimized algorithm for update scenarios (included in `algorithms/mnru/`)
-- **Wolverine**: HNSW-based efficient monotonic search path repair (included in `algorithms/wolverine/`)
+## Requirements
 
-Note: Fresh-DiskANN functionality is integrated within the main DiskANN codebase.
-
-## Features
-
-- 🔄 **Unified Interface**: Common API for all algorithms
-- 📊 **Comprehensive Metrics**: Update latency, throughput, search accuracy, memory usage
-- 🎯 **Multiple Workloads**: Batch updates, random updates, mixed search/update scenarios
-- 📈 **Automated Analysis**: Performance plots and statistical analysis
-- 🔧 **Easy Extension**: Plugin-style architecture for adding new algorithms
-- ⚙️ **Configurable**: YAML-based configuration for experiments and algorithms
-
-## Quick Start
-
-### Prerequisites
+- Linux x86_64
+- CMake ≥ 3.15, g++ with C++17, Make, OpenMP
+- Python 3 + NumPy (smoke dataset only)
+- Optional: Intel MKL (recommended for DiskANN-family builds)
 
 ```bash
 sudo apt update
-sudo apt install -y cmake g++ libaio-dev libgoogle-perftools-dev
-sudo apt install -y libmkl-full-dev libboost-all-dev
-sudo apt install -y python3 python3-pip
-pip3 install numpy pandas matplotlib seaborn pyyaml
+sudo apt install -y cmake g++ build-essential libaio-dev libgoogle-perftools-dev \
+  libboost-all-dev pkg-config python3 python3-numpy
+# Optional:
+# sudo apt install -y libmkl-full-dev
 ```
+
+## Quick start (smoke test)
+
+Synthetic vectors only — verifies the build; not paper-scale.
+
+```bash
+chmod +x scripts/*.sh
+./scripts/build.sh
+./scripts/smoke_test.sh hnsw
+```
+
+## Algorithms
+
+CLI names are lowercase. HNSW-family adapters link together; DiskANN-family variants are **mutually exclusive** (rebuild required).
+
+| CLI name | Algorithm | Build flag |
+|----------|-----------|------------|
+| `hnsw` | HNSW-Dynamic | always on |
+| `mnru` | MN-RU | always on |
+| `wolverine` | Wolverine | always on |
+| `greator` | Greator | `DISKANN_VARIANT=greator` (default) |
+| `cleann` | CleANN | `DISKANN_VARIANT=cleann` |
+| `ipdiskann` | IP-DiskANN | `DISKANN_VARIANT=ipdiskann` |
+| `lmdiskann` | LM-DiskANN | `DISKANN_VARIANT=lmdiskann` |
+| `diskann` | FreshDiskANN | `DISKANN_VARIANT=original` |
+
+```bash
+./scripts/smoke_test.sh hnsw
+./scripts/smoke_test.sh mnru
+./scripts/smoke_test.sh wolverine
+
+DISKANN_VARIANT=cleann ./scripts/build.sh
+./scripts/smoke_test.sh cleann
+
+DISKANN_VARIANT=original ./scripts/build.sh
+./scripts/smoke_test.sh diskann
+```
+
+```bash
+./build/tools/update_benchmark --help
+```
+
+## Fair 10M runs
+
+### Prepare datasets
+
+Place embeddings under `datasets/` (or paths you pass on the CLI):
+
+```text
+datasets/sift10m/base.10M.fvecs          (+ query.fvecs)
+datasets/text2image/base.10M.fbin        (+ query.10K.fbin)
+datasets/wiki/base.10M.fbin              (+ query_iid.10K.fbin)
+datasets/laion/base.100M.fbin            # or your 10M+ CLIP base
+  query_i2i.10K.fbin / query_t2i.10K.fbin
+```
+
+Use `.fbin` (`int32 n, int32 d, float32 data`) or `.fvecs` as documented by the runner. Helper: `scripts/download_text2image.sh`.
 
 ### Build
 
 ```bash
-# Clone the repository
-git clone <repository-url>
-cd vector-update-benchmark
-
-# All algorithm source code is included in algorithms/ directory
-# Build all algorithms and framework
-./scripts/build_all.sh
-
-# Prepare datasets
-./scripts/prepare_datasets.sh
-
-# Run benchmarks
-./scripts/run_benchmarks.sh
+DISKANN_VARIANT=greator ./scripts/build.sh
+# rebuild when switching DiskANN-family algorithms
 ```
 
-## Project Structure
+### Run one algorithm / mode
 
+```bash
+./build/tools/update_benchmark \
+  --algorithm hnsw \
+  --mode insert \
+  --base-path ./datasets/text2image/base.10M.fbin \
+  --query-path ./datasets/text2image/query.10K.fbin \
+  --update-path ./datasets/text2image/base.10M.fbin \
+  --update-offset 5000000 \
+  --base-size 5000000 \
+  --update-size 5000000 \
+  --epochs 5 \
+  --queries 1000 \
+  --k 10 \
+  --target95 0.95 \
+  --threads 96 \
+  --skip-scratch
 ```
-vector-update-benchmark/
-├── README.md                    # This file
-├── CMakeLists.txt              # Main build configuration
-├── scripts/                    # Build and execution scripts
-├── algorithms/                 # Algorithm implementations (submodules)
-├── adapters/                   # Algorithm adapters for unified interface
-├── benchmark/                  # Core benchmarking framework
-├── datasets/                   # Dataset storage and utilities
-├── results/                    # Experimental results and analysis
-├── configs/                    # Configuration files
-├── include/                    # Common headers
-├── src/                        # Framework implementation
-├── tests/                      # Unit tests
-├── tools/                      # Utility tools
-└── docs/                       # Documentation
+
+Modes: `insert`, `delete`, `mixed`. `--skip-scratch` matches the fair protocol (size-matched Init proxy).
+
+### Orchestrator
+
+```bash
+RESULTS_DIR=./results PARALLEL=1 \
+  bash scripts/run_fair_multidataset.sh \
+    --dataset text2image --modes insert,delete,mixed --threads 96
 ```
 
-## Adding New Algorithms
+Supported `--dataset` values: `sift10m`, `text2image`, `wiki`, `laion5b`, `laion`, `msmarco`. Logs go under `RESULTS_DIR` (default `./results`).
 
-1. Add the algorithm as a git submodule in `algorithms/`
-2. Create an adapter class implementing `VectorIndexAdapter`
-3. Add build configuration in CMakeLists.txt
-4. Update algorithm registry in `configs/algorithms.yaml`
+## Layout
 
-See [docs/adding_algorithms.md](docs/adding_algorithms.md) for detailed instructions.
-
-## Configuration
-
-The framework uses YAML files for configuration:
-
-- `configs/algorithms.yaml`: Algorithm-specific parameters
-- `configs/datasets.yaml`: Dataset configurations  
-- `configs/experiments.yaml`: Experiment scenarios and metrics
-
-## Results
-
-Results are automatically generated in the `results/` directory:
-
-- `raw_data/`: CSV files with raw performance metrics
-- `plots/`: Performance comparison charts
-- `analysis/`: Statistical analysis reports
-
-## License
-
-MIT License - see [LICENSE](LICENSE) for details.
-
-## Citation
-
-If you use this benchmark in your research, please cite:
-
-```bibtex
-@misc{vector-update-benchmark,
-    title={Vector Update Performance Benchmark Framework},
-    author={Your Name},
-    year={2025},
-    url={https://github.com/your-username/vector-update-benchmark}
-}
+```text
+adapters/      # Unified algorithm adapters
+algorithms/    # Algorithm sources (vendored / submodules)
+benchmark/     # Shared framework
+configs/       # YAML configs
+include/ src/  # Harness headers / core
+tools/         # update_benchmark (+ optional precompute_gt)
+scripts/       # build / smoke / fair runner
+datasets/      # Local only (gitignored contents)
+results/       # Local only (gitignored contents)
 ```
+
+## Not included
+
+- Fair-10M embedding dumps and ground-truth caches
+- Pre-built indexes and paper-scale logs
+- Older 1M-scale experiment drivers

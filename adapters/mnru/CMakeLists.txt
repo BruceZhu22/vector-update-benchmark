@@ -11,7 +11,10 @@ add_library(mnru_adapter STATIC
 target_include_directories(mnru_adapter PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/include
-    # Include the MN-RU hnswlib_method7 headers
+)
+# method7 must stay PRIVATE so it does not collide with vanilla/Wolverine hnswlib
+# on dependent targets (ODR / wrong HierarchicalNSW layout).
+target_include_directories(mnru_adapter PRIVATE
     ${MNRU_ROOT}/external/hnswlib_method7
 )
 

@@ -48,34 +48,35 @@ public:
     bool supports_update() const override { return true; }
     bool supports_delete() const override { return true; }
     bool supports_batch_operations() const override { return false; }
+
+    // Must not share build/insert L with tuned search L
+    void set_ef_search(size_t ef) override { search_L_ = ef; }
     
     // Distance computation tracking
     long get_distance_computations() const;
     void reset_distance_computations();
     
 private:
-    // CleANN specific members
     std::unique_ptr<diskann::Index<float, uint32_t>> index_;
     
-    // Configuration parameters
     size_t dimension_;
     size_t max_points_;
-    size_t L_;                  // Search list size parameter
-    size_t max_degree_;         // Maximum degree of nodes in graph
-    size_t num_clusters_;       // Number of clusters
-    size_t cluster_size_;       // Size of each cluster
-    size_t search_width_;       // Search width parameter
-    bool enable_tags_;          // Enable tags
-    bool concurrent_updates_;   // Enable concurrent updates
-    bool pq_dist_build_;        // Use product quantization
-    std::string metric_type_ = "L2";  // Distance metric: "L2" or "IP" (inner product/MIPS)
+    size_t build_L_;            // Construction / insert L (fixed)
+    size_t search_L_;           // Search L (tuned via set_ef_search)
+    size_t max_degree_;         // R
+    size_t num_clusters_;
+    size_t cluster_size_;
+    size_t search_width_;
+    size_t num_threads_ = 96;
+    bool enable_tags_;
+    bool concurrent_updates_;
+    bool pq_dist_build_;
+    std::string metric_type_ = "L2";
     
-    // Metrics tracking
     UpdateMetrics metrics_;
     std::chrono::high_resolution_clock::time_point start_time_;
     size_t operation_count_;
     
-    // Performance tracking
     uint64_t insert_count_ = 0;
     uint64_t update_count_ = 0;
     uint64_t delete_count_ = 0;
@@ -83,7 +84,6 @@ private:
     double total_update_time_ms_ = 0.0;
     double total_delete_time_ms_ = 0.0;
     
-    // Helper methods
     void initialize_index();
     void update_metrics_after_operation(double operation_time_ms, UpdateType type);
     std::vector<float> vector_to_cleann_format(const Vector& vec);

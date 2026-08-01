@@ -8,7 +8,8 @@ namespace vub {
 CleANNAdapter::CleANNAdapter() 
     : dimension_(0)
     , max_points_(1000000)
-    , L_(100)
+    , build_L_(200)   // construction / insert — must NOT share search L
+    , search_L_(100)  // search list; tuned via set_ef_search
     , max_degree_(64)
     , num_clusters_(100)
     , cluster_size_(1000)
@@ -34,9 +35,19 @@ void CleANNAdapter::set_parameters(const std::unordered_map<std::string, std::st
             cluster_size_ = std::stoull(param.second);
         } else if (param.first == "search_width") {
             search_width_ = std::stoull(param.second);
-        } else if (param.first == "L") {
-            L_ = std::stoull(param.second);
-        } else if (param.first == "max_degree") {
+        } else if (param.first == "build_L" || param.first == "L_build" ||
+                   param.first == "ef_construction") {
+            build_L_ = std::stoull(param.second);
+        } else if (param.first == "L" || param.first == "search_L" ||
+                   param.first == "ef_search") {
+            // Keep legacy "L" as search L; build_L stays independent
+            search_L_ = std::stoull(param.second);
+            // If only legacy L is provided (update_benchmark used L=200 alone),
+            // also use it as build_L when build_L still at default-ish search value.
+            if (param.first == "L" && build_L_ == 200 && search_L_ >= 200) {
+                build_L_ = search_L_;
+            }
+        } else if (param.first == "max_degree" || param.first == "R") {
             max_degree_ = std::stoull(param.second);
         } else if (param.first == "enable_tags") {
             enable_tags_ = param.second == "true";
@@ -44,6 +55,8 @@ void CleANNAdapter::set_parameters(const std::unordered_map<std::string, std::st
             concurrent_updates_ = param.second == "true";
         } else if (param.first == "pq_dist_build") {
             pq_dist_build_ = param.second == "true";
+        } else if (param.first == "num_threads" || param.first == "threads") {
+            num_threads_ = std::max<size_t>(1, std::stoull(param.second));
         } else if (param.first == "metric" || param.first == "metric_type") {
             metric_type_ = param.second;  // "L2" or "IP"
         }
@@ -53,31 +66,30 @@ void CleANNAdapter::set_parameters(const std::unordered_map<std::string, std::st
 void CleANNAdapter::initialize_index() {
     if (!index_ && dimension_ > 0) {
         try {
-            // Create parameters - CleANN with bridge enabled for dynamic updates
-            // Bridge parameters: connect old/new nodes during rolling updates
+            // Build/insert use build_L_; search uses search_L_ (via set_ef_search)
             diskann::IndexWriteParametersBuilder wp_builder(
-                static_cast<uint32_t>(L_),     // search_list_size (L)
-                static_cast<uint32_t>(L_),     // insert_list_size (insert L)
+                static_cast<uint32_t>(build_L_),     // search_list_size (L) used for build
+                static_cast<uint32_t>(build_L_),     // insert_list_size
                 static_cast<uint32_t>(max_degree_),  // max_degree (R)
-                10,                            // bridge_start_lb (start bridge at 10% progress)
-                30,                            // bridge_start_hb (start bridge at 30% progress)
-                60,                            // bridge_end_lb (end bridge at 60% progress)
-                80,                            // bridge_end_hb (end bridge at 80% progress)
-                0.1f,                          // bridge_prob (10% probability - light bridging to avoid slowdown)
+                10,                            // bridge_start_lb
+                30,                            // bridge_start_hb
+                60,                            // bridge_end_lb
+                80,                            // bridge_end_hb
+                0.1f,                          // bridge_prob
                 static_cast<uint32_t>(max_degree_ * 0.75)  // cleaning_threshold
             );
-            wp_builder.with_alpha(1.2f)        // Match DiskANN alpha
+            wp_builder.with_alpha(1.2f)
                      .with_saturate_graph(false)
-                     .with_max_occlusion_size(500)
-                     .with_num_threads(96)
+                     .with_max_occlusion_size(750)  // match official C=750
+                     .with_num_threads(static_cast<uint32_t>(num_threads_))
                      .with_filter_list_size(0);
             
             auto wp = wp_builder.build();
             auto write_params = std::make_shared<diskann::IndexWriteParameters>(wp);
         
         auto search_params = std::make_shared<diskann::IndexSearchParams>(
-            static_cast<uint32_t>(L_),    // initial_search_list_size
-            96                             // num_search_threads
+            static_cast<uint32_t>(search_L_),
+            static_cast<uint32_t>(num_threads_)
         );
         
         // Determine metric type
@@ -113,28 +125,23 @@ void CleANNAdapter::build_index(const Dataset& dataset) {
     
     dimension_ = dataset.dimension();
     
-    // Auto-adjust parameters based on dataset size (match DiskANN strategy)
+    // Only adjust capacity — do NOT clobber build_L/R from set_parameters
     size_t dataset_size = dataset.size();
     if (dataset_size <= 10000) {
-        // Very small dataset: use minimal parameters matching DiskANN
-        max_points_ = dataset_size + 5000;
-        L_ = 100;             // Ensure L >= k (k=10), use 100 for safety
-        max_degree_ = 32;     // R = 32 for small dataset
-        std::cout << "CleANN: Auto-adjusted parameters for small dataset (" << dataset_size << " vectors)\n";
-        std::cout << "  - max_points: " << max_points_ << "\n";
-        std::cout << "  - L: " << L_ << "\n";
-        std::cout << "  - max_degree (R): " << max_degree_ << "\n";
+        max_points_ = std::max(max_points_, dataset_size + 5000);
+        std::cout << "CleANN: Auto-adjusted max_points for small dataset ("
+                  << dataset_size << " vectors)\n";
     } else if (dataset_size < 100000) {
-        max_points_ = dataset_size * 2;
-        L_ = 100;
-        max_degree_ = 64;
+        max_points_ = std::max(max_points_, dataset_size * 2);
     } else {
-        // Large dataset: ensure we have space for updates (at least 50% extra)
         if (max_points_ <= dataset_size) {
             max_points_ = static_cast<size_t>(dataset_size * 1.5);
         }
-        std::cout << "CleANN: Using max_points=" << max_points_ << " for " << dataset_size << " vectors\n";
+        std::cout << "CleANN: Using max_points=" << max_points_ << " for "
+                  << dataset_size << " vectors\n";
     }
+    std::cout << "CleANN: build_L=" << build_L_ << " search_L=" << search_L_
+              << " R=" << max_degree_ << "\n";
     
     initialize_index();
     
@@ -169,7 +176,7 @@ void CleANNAdapter::build_index(const Dataset& dataset) {
 void CleANNAdapter::load_index(const std::string& filename) {
     try {
         if (index_) {
-            index_->load(filename.c_str(), 96, L_);  // num_threads=96, search_l=L_
+            index_->load(filename.c_str(), 96, search_L_);
         } else {
             throw std::runtime_error("Index not initialized");
         }
@@ -179,15 +186,12 @@ void CleANNAdapter::load_index(const std::string& filename) {
 }
 
 void CleANNAdapter::save_index(const std::string& filename) {
-    try {
-        if (index_) {
-            index_->save(filename.c_str());
-        } else {
-            throw std::runtime_error("Index not built");
-        }
-    } catch (const std::exception& e) {
-        throw std::runtime_error("CleANN save failed: " + std::string(e.what()));
-    }
+    // CleANN's Index::save() can abort with "*** buffer overflow detected ***"
+    // on large dynamic indexes (seen at LAION-10M). Skip save rather than crash
+    // the whole benchmark — inserts/search still work in-process.
+    std::cerr << "CleANN: save_index skipped (known unstable on large indexes): "
+              << filename << "\n";
+    (void)filename;
 }
 
 void CleANNAdapter::insert_vector(const Vector& vector, size_t id) {
@@ -292,8 +296,8 @@ void CleANNAdapter::batch_delete(const std::vector<size_t>& ids) {
         // =====================================================================
         // Create parameters for consolidation
         diskann::IndexWriteParametersBuilder wp_builder(
-            static_cast<uint32_t>(L_),     // search_list_size (L)
-            static_cast<uint32_t>(L_),     // insert_list_size
+            static_cast<uint32_t>(build_L_),     // search_list_size (L)
+            static_cast<uint32_t>(build_L_),     // insert_list_size
             static_cast<uint32_t>(max_degree_),  // max_degree
             10, 30, 60, 80,  // bridge parameters (not used for consolidate)
             0.1f,  // bridge_prob
@@ -301,8 +305,8 @@ void CleANNAdapter::batch_delete(const std::vector<size_t>& ids) {
         );
         wp_builder.with_alpha(1.2f)
                  .with_saturate_graph(false)
-                 .with_max_occlusion_size(500)
-                 .with_num_threads(96);
+                 .with_max_occlusion_size(750)
+                 .with_num_threads(static_cast<uint32_t>(num_threads_));
         auto wp = wp_builder.build();
         
         // Consolidate deletes - this repairs the graph by reconnecting neighbors
@@ -364,7 +368,7 @@ SearchResult CleANNAdapter::search(const Vector& query, size_t k) {
         // search() returns internal location IDs which get reused after delete
         // search_with_tags() returns the actual tag IDs that we use as external IDs
         size_t num_results = index_->search_with_tags(
-            query_data, k, static_cast<uint32_t>(L_), 
+            query_data, k, static_cast<uint32_t>(search_L_),
             tags.data(), distances.data(), res_vectors, false);
         
         // Convert results - only use valid results returned

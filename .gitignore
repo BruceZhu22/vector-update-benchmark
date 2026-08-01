@@ -1,89 +1,45 @@
-# Build directories
+# Build
 build/
-*/build/
+build_*/
 
-# Results and logs
-results/raw_data/
-results/logs/
-results/plots/
-results/analysis/
-*.log
+# Datasets and results (downloaded / generated locally)
+datasets/*
+!datasets/.gitkeep
+results/*
+!results/.gitkeep
 
-# IDE files
+# Editor / OS
 .vscode/
 .idea/
-*.swp
-*.swo
-*~
-
-# OS files
 .DS_Store
-Thumbs.db
-
-# Temporary files
-*.tmp
-*.temp
-temp/
-tmp/
-
-# Python
 __pycache__/
 *.pyc
-*.pyo
-*.pyd
-.Python
-env/
-venv/
-.venv/
-
-# CMake
-CMakeCache.txt
-CMakeFiles/
-cmake_install.cmake
-Makefile
-compile_commands.json
-
-# Datasets (optional - comment out if you want to track datasets)
-datasets/*.fvecs
-datasets/*.bvecs
-datasets/*.bin
-datasets/*.ivecs
-datasets/temp/
-
-# Algorithm-specific ignores (but keep the algorithm source code)
-algorithms/*/build/
-algorithms/*/.git/
-
-# Keep algorithm source code in version control
-!algorithms/diskann/
-!algorithms/mnru/
-!algorithms/wolverine/
-
-# Exclude nested git repositories for now
-algorithms/diskann/
-algorithms/mnru/
-algorithms/wolverine/
-
-# Large result files
-results/diskann_native_test/
-results/diskann_ood_native_test/*.bin
-results/diskann_ood_native_test/*_R64_*
-results/diskann_ood_native_test/*_gt*
-# Exclude txt, log, bin and data files in root directory
-*.txt
+*.log
+*.o
+*.a
+*.so
 *.bin
-*.data
-*.png
-diskann_native_*
+*.fvecs
+*.bvecs
+*.ivecs
+*.hdf5
+nohup.out
 
-# Results directory
-results/
+# Paper build artifacts
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.log
+paper/*.out
+paper/*.synctex.gz
+paper/main.pdf
 
-# Datasets directory
-datasets/
+# Local indexes / caches
+**/indexes/
+**/gt_*/
+*.index
 
-# Embedded git repositories
-algorithms/CleANN/
-algorithms/PipeANN/
-algorithms/hnsw/
-algorithms/hnswlib/
+# Local multi-variant build trees
+build_fair_*/

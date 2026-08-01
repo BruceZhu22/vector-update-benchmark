@@ -27,15 +27,16 @@ public:
     size_t current_count_ = 0;
     bool use_ip_ = false;  // false = L2, true = Inner Product
     
-    // Wolverine parameters
-    static constexpr int M = 16;
-    static constexpr int EF_CONSTRUCTION = 200;
+    // Wolverine parameters (overridable via set_parameters → M / ef_construction)
+    int M = 32;                 // fair vs DiskANN R=64 (layer-0 max = 2M)
+    int EF_CONSTRUCTION = 200;
     // Wolverine delete model constants from original paper:
     // 0=VIOLENT_DELETE, 1=PINTOPOUT_DELETE, 2=SEARCH_DELETE, 
     // 3=TWOHOP_DELETE, 4=APPROXIMATE_TWOHOP_DELETE, 5=REFACTOR_DELETE
     // Original Wolverine uses model=0 (VIOLENT_DELETE) by default
     static constexpr int WOLVERINE_DELETE_MODEL = 0;  // VIOLENT_DELETE
-    static constexpr int NEW_LINK_SIZE = 16;  // Same as M for graph repair
+    int NEW_LINK_SIZE = 32;  // Keep aligned with M for graph repair
+    size_t num_threads_ = 96;  // OpenMP threads for build (honors --threads)
     
     WolverineAdapterImpl() = default;
     ~WolverineAdapterImpl() = default;
@@ -44,7 +45,10 @@ public:
         if (data.empty()) return;
         
         dimension_ = data[0].size();
-        max_elements_ = data.size() * 2;  // Allow room for insertions
+        // Respect capacity from set_parameters when already large enough
+        if (max_elements_ < data.size() + 1)
+            max_elements_ = data.size() * 2;  // Allow room for insertions
+        NEW_LINK_SIZE = M;
         
         // Create space
         if (use_ip_) {
@@ -62,13 +66,17 @@ public:
             100  // random_seed
         );
         
+        std::cout << "Wolverine: Building with M=" << M
+                  << " ef_construction=" << EF_CONSTRUCTION
+                  << " max_elements=" << max_elements_ << std::endl;
+        
         // Add first point (must be single-threaded to initialize)
         if (data.size() > 0) {
             hnsw_index_->addPoint(data[0].data(), 0);
         }
         
-        // Add remaining points in parallel
-        #pragma omp parallel for schedule(dynamic) num_threads(96)
+        // Add remaining points in parallel (honor --threads via num_threads_)
+        #pragma omp parallel for schedule(dynamic) num_threads(num_threads_)
         for (size_t i = 1; i < data.size(); ++i) {
             hnsw_index_->addPoint(data[i].data(), i);
         }
@@ -191,12 +199,23 @@ void WolverineAdapter::set_parameters(const std::unordered_map<std::string, std:
             dimension_ = std::stoul(value);
         } else if (key == "max_elements") {
             max_elements_ = std::stoul(value);
+            if (impl_) impl_->max_elements_ = max_elements_;
+        } else if (key == "M") {
+            if (impl_) {
+                impl_->M = static_cast<int>(std::stoul(value));
+                impl_->NEW_LINK_SIZE = impl_->M;
+            }
+        } else if (key == "ef_construction") {
+            if (impl_) impl_->EF_CONSTRUCTION = static_cast<int>(std::stoul(value));
         } else if (key == "ef_search" || key == "ef") {
             // Set ef_search parameter for search quality
             size_t ef = std::stoul(value);
             if (impl_) {
                 impl_->set_ef(ef);
             }
+        } else if (key == "num_threads" || key == "threads") {
+            size_t nt = std::max<size_t>(1, std::stoul(value));
+            if (impl_) impl_->num_threads_ = nt;
         } else if (key == "metric" || key == "metric_type") {
             metric_type_ = value;
             if (impl_) {
